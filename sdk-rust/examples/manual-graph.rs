@@ -1,3 +1,5 @@
+//! Advanced example: construct a greeting workflow with explicit nodes and edges.
+//! For the workflow DSL, see examples/rust/basic in the repository.
 use littlehorse::{
     ClientConfig, Expression, Workflow, from_value,
     proto::*,
@@ -11,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut client = ClientConfig::from_env()?.connect().await?;
     client
         .put_task_def(PutTaskDefRequest {
-            name: "rust-greet".into(),
+            name: "rust-manual-graph-greet".into(),
             input_vars: vec![VariableDef {
                 name: "name".into(),
                 type_def: Some(primitive_type(VariableType::Str)),
@@ -23,7 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ..Default::default()
         })
         .await?;
-    let mut workflow = Workflow::new("rust-quickstart");
+    let mut workflow = Workflow::new("rust-manual-graph");
     workflow.add_node(
         "entrypoint",
         "start",
@@ -32,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     workflow.add_node(
         "entrypoint",
         "greet",
-        task("rust-greet", [Expression::literal(&"world")?]),
+        task("rust-manual-graph-greet", [Expression::literal(&"world")?]),
     )?;
     workflow.add_node(
         "entrypoint",
@@ -46,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     workflow.connect("entrypoint", "start", "greet", None, vec![])?;
     workflow.connect("entrypoint", "greet", "end", None, vec![])?;
     client.put_wf_spec(workflow.build()?).await?;
-    let worker = Worker::new("rust-greet", |context| async move {
+    let worker = Worker::new("rust-manual-graph-greet", |context| async move {
         let value = context
             .task
             .variables
@@ -64,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     });
     let run = client
         .run_wf(RunWfRequest {
-            wf_spec_name: "rust-quickstart".into(),
+            wf_spec_name: "rust-manual-graph".into(),
             ..Default::default()
         })
         .await?

@@ -1,5 +1,7 @@
 # Rust quickstart
 
+For a minimal greeting workflow using the DSL, start with [basic](../basic/README.md).
+
 This example runs the same know-your-customer workflow as the Java, Go, Python,
 C#, and JavaScript quickstarts. It registers `verify-identity`,
 `notify-customer-verified`, `notify-customer-not-verified`, the correlated

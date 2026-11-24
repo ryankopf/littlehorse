@@ -20,16 +20,33 @@ tokio = { version = "1", features = ["full"] }
 Rust **1.89 or later** is required. The build includes protobuf schemas and a platform-specific
 protoc binary; a system protoc installation is unnecessary.
 
+From the repository root, start a local server and the
+[basic DSL example](../examples/rust/basic/README.md):
+
 ```sh
-docker run --rm -p 2023:2023 \
+docker run --rm -d --name littlehorse -p 2023:2023 \
   ghcr.io/littlehorse-enterprises/littlehorse/lh-standalone:1.3.1
-cargo run --example quickstart
+lhctl whoami
+cargo run --manifest-path examples/rust/basic/Cargo.toml
 ```
+
+Keep the worker running and use another terminal to run `lhctl run rust-basic name Ada`.
+The worker prints `Hello, Ada!`. Press Ctrl-C to stop the worker, then
+`docker stop littlehorse` to stop the local server.
 
 For the standard KYC workflow used by the other SDKs, see the
 [Rust quickstart](../examples/rust/quickstart/README.md). From the repository root,
 run `cargo run --manifest-path examples/rust/quickstart/Cargo.toml`, then use
 `lhctl` to start a workflow and send its identity-verification callback.
+
+For advanced, explicit node-and-edge construction, run
+`cargo run --manifest-path sdk-rust/Cargo.toml --example manual-graph` from the
+repository root. This greeting demo was previously named `quickstart`.
+See the [Rust example index](../examples/rust/README.md) for 21 runnable examples,
+including control flow, events, child workflows, human tasks, retries, checkpoints,
+and native structs. From the repository root, `python examples/rust/check.py`
+builds every example and checks workflow graphs offline; add `--smoke` to verify
+their behavior against a running server.
 
 ## Workflows
 

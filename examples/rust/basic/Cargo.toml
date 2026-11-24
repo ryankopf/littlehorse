@@ -1,0 +1,11 @@
+[package]
+name = "littlehorse-rust-basic"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+example-support.workspace = true
+littlehorse = { path = "../../../sdk-rust" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }

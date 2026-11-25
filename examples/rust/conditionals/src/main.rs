@@ -1,5 +1,5 @@
 //! Recommends a donut below 10 donuts and a salad otherwise, using a workflow if/else.
-use littlehorse::{ClientConfig, LittleHorseValue, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
 use tokio::sync::watch;
 
@@ -7,9 +7,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-conditionals", |thread| {
-        let donuts = thread.declare(
-            Variable::typed::<i64>("number-of-donuts").default_value(3_i64.to_lh().unwrap()),
-        );
+        let donuts = thread.declare_int("number-of-donuts").with_default(3);
         let message = thread.declare_str("recommendation");
         thread.if_else(
             donuts.expression().less_than(10),

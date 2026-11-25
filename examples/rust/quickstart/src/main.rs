@@ -1,5 +1,5 @@
 use littlehorse::{
-    Client, ClientConfig, EventOptions, LittleHorseValue, TaskOptions, Variable, Workflow,
+    Client, ClientConfig, EventOptions, LittleHorseValue, TaskOptions, Workflow,
     dsl::FailureFilter,
     proto::{
         CorrelatedEventConfig, LhErrorType, PutExternalEventDefRequest, ReturnType, VariableDef,
@@ -18,15 +18,10 @@ const IDENTITY_VERIFIED: &str = "identity-verified";
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("quickstart", |thread| {
-        let full_name = thread.declare(
-            Variable::typed::<String>("full-name")
-                .searchable()
-                .required(),
-        );
-        let email = thread.declare(Variable::typed::<String>("email").searchable().required());
-        let ssn = thread.declare(Variable::typed::<i64>("ssn").masked().required());
-        let identity_verified =
-            thread.declare(Variable::typed::<bool>(IDENTITY_VERIFIED).searchable());
+        let full_name = thread.declare_str("full-name").searchable().required();
+        let email = thread.declare_str("email").searchable().required();
+        let ssn = thread.declare_int("ssn").masked().required();
+        let identity_verified = thread.declare_bool(IDENTITY_VERIFIED).searchable();
         thread.execute_with(
             TaskOptions::new(
                 VERIFY_IDENTITY,

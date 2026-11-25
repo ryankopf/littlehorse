@@ -1,6 +1,6 @@
 //! Handles technical task errors and named business exceptions separately.
 use littlehorse::{
-    ClientConfig, LittleHorseValue, Variable, Workflow,
+    ClientConfig, Workflow,
     dsl::FailureFilter,
     proto::{LhErrorType, LhTaskException},
     worker::{TaskFailure, Worker},
@@ -12,10 +12,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-error-handling", |thread| {
-        let kind = thread.declare(
-            Variable::typed::<String>("kind")
-                .default_value("technical".to_string().to_lh().unwrap()),
-        );
+        let kind = thread.declare_str("kind").with_default("technical");
         let result = thread.declare_str("result");
         let failed = thread.execute("rust-fail-task", [kind.expression()]);
         thread.handle(

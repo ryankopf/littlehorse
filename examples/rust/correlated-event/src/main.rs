@@ -1,6 +1,6 @@
 //! Waits for a callback correlated by a business key instead of the workflow run ID.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Variable, Workflow,
+    ClientConfig, EventOptions, LittleHorseValue, Workflow,
     proto::{CorrelatedEventConfig, PutExternalEventDefRequest, ReturnType},
 };
 use std::path::PathBuf;
@@ -9,10 +9,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-correlated-event", |thread| {
-        let key = thread.declare(
-            Variable::typed::<String>("order-id")
-                .default_value("order-123".to_string().to_lh().unwrap()),
-        );
+        let key = thread.declare_str("order-id").with_default("order-123");
         let paid = thread.wait_for_event(
             EventOptions::new("rust-order-paid")
                 .correlation(key.expression(), false)

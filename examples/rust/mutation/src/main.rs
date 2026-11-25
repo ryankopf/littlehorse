@@ -1,5 +1,5 @@
 //! Assigns a task result back to a workflow variable and passes it to another task.
-use littlehorse::{ClientConfig, LittleHorseValue, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
 use tokio::{sync::watch, task::JoinSet};
 
@@ -7,9 +7,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-mutation", |thread| {
-        let name = thread.declare(
-            Variable::typed::<String>("name").default_value("Peter".to_string().to_lh().unwrap()),
-        );
+        let name = thread.declare_str("name").with_default("Peter");
         let bitten = thread.execute("rust-spider-bite", [name.expression()]);
         thread.assign(&name, bitten.expression());
         let news = thread.execute("rust-daily-bugle", [name.expression()]);

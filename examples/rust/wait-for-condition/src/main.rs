@@ -1,6 +1,6 @@
 //! Waits for a counter to reach zero; each interrupt event decrements it.
 use littlehorse::{
-    ClientConfig, LittleHorseValue, Variable, Workflow,
+    ClientConfig, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType, VariableMutationType},
 };
 use std::path::PathBuf;
@@ -9,8 +9,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-wait-for-condition", |thread| {
-        let counter =
-            thread.declare(Variable::typed::<i64>("counter").default_value(2_i64.to_lh().unwrap()));
+        let counter = thread.declare_int("counter").with_default(2);
         thread.interrupt("rust-subtract", "subtract-handler", |handler| {
             handler.mutate(&counter, VariableMutationType::Subtract, 1.into());
             Ok(())

@@ -1,30 +1,46 @@
 //! Sequential, conditional, parallel, and event-driven workflow construction.
 use crate::{
     proto::*,
-    types::LittleHorseValue,
+    types::{IntoValue, LittleHorseValue, StructSchema},
     workflow::{Expression, Workflow, WorkflowError, primitive_type},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
+/// A workflow variable. Clones share one definition, so options can be set before or
+/// after declaring it, like the other SDKs:
+/// `thread.declare_str("name").with_default("world").searchable()`.
+/// The declaring thread reads the definition when the workflow is compiled.
 #[derive(Clone, Debug)]
 pub struct Variable {
     pub name: String,
-    pub definition: ThreadVarDef,
+    state: Arc<Mutex<VariableState>>,
+}
+#[derive(Debug)]
+struct VariableState {
+    definition: ThreadVarDef,
+    error: Option<WorkflowError>,
 }
 impl Variable {
     pub fn new(name: impl Into<String>, variable_type: TypeDefinition) -> Self {
         let name = name.into();
-        Self {
-            definition: ThreadVarDef {
-                var_def: Some(VariableDef {
-                    name: name.clone(),
-                    type_def: Some(variable_type),
-                    ..Default::default()
-                }),
-                access_level: WfRunVariableAccessLevel::PrivateVar as i32,
+        let definition = ThreadVarDef {
+            var_def: Some(VariableDef {
+                name: name.clone(),
+                type_def: Some(variable_type),
                 ..Default::default()
-            },
+            }),
+            access_level: WfRunVariableAccessLevel::PrivateVar as i32,
+            ..Default::default()
+        };
+        Self {
             name,
+            state: Arc::new(Mutex::new(VariableState {
+                definition,
+                error: None,
+            })),
         }
     }
     pub fn typed<T: LittleHorseValue>(name: impl Into<String>) -> Self {
@@ -33,39 +49,48 @@ impl Variable {
     pub fn primitive(name: impl Into<String>, variable_type: VariableType) -> Self {
         Self::new(name, primitive_type(variable_type))
     }
-    pub fn required(mut self) -> Self {
-        self.definition.required = true;
-        self
+    fn update(&self, change: impl FnOnce(&mut VariableState)) -> Self {
+        change(&mut self.state.lock().unwrap());
+        self.clone()
     }
-    pub fn searchable(mut self) -> Self {
-        self.definition.searchable = true;
-        self
+    fn var_def(state: &mut VariableState) -> &mut VariableDef {
+        state.definition.var_def.as_mut().unwrap()
     }
-    pub fn masked(mut self) -> Self {
-        self.definition
-            .var_def
-            .as_mut()
-            .unwrap()
-            .type_def
-            .as_mut()
-            .unwrap()
-            .masked = true;
-        self
+    pub fn required(&self) -> Self {
+        self.update(|state| state.definition.required = true)
     }
-    pub fn access(mut self, access: WfRunVariableAccessLevel) -> Self {
-        self.definition.access_level = access as i32;
-        self
+    pub fn searchable(&self) -> Self {
+        self.update(|state| state.definition.searchable = true)
     }
-    pub fn default_value(mut self, value: VariableValue) -> Self {
-        self.definition.var_def.as_mut().unwrap().default_value = Some(value);
-        self
+    pub fn masked(&self) -> Self {
+        self.update(|state| Self::var_def(state).type_def.as_mut().unwrap().masked = true)
     }
-    pub fn index(mut self, path: impl Into<String>, kind: VariableType) -> Self {
-        self.definition.json_indexes.push(JsonIndex {
+    pub fn access(&self, access: WfRunVariableAccessLevel) -> Self {
+        self.update(|state| state.definition.access_level = access as i32)
+    }
+    /// Set the default from a native value, such as `"world"`, `3`, or a derived struct.
+    /// A value that cannot be converted is reported by `Workflow::define`.
+    pub fn with_default(&self, value: impl IntoValue) -> Self {
+        let name = self.name.clone();
+        self.update(|state| match value.into_value() {
+            Ok(value) => Self::var_def(state).default_value = Some(value),
+            Err(error) => state.error = Some(WorkflowError::InvalidDefault(name, error)),
+        })
+    }
+    /// Set the default from an already-converted protobuf value.
+    pub fn default_value(&self, value: VariableValue) -> Self {
+        self.update(|state| Self::var_def(state).default_value = Some(value))
+    }
+    pub fn index(&self, path: impl Into<String>, kind: VariableType) -> Self {
+        let index = JsonIndex {
             field_path: path.into(),
             field_type: kind as i32,
-        });
-        self
+        };
+        self.update(|state| state.definition.json_indexes.push(index))
+    }
+    /// A snapshot of the current definition.
+    pub fn definition(&self) -> ThreadVarDef {
+        self.state.lock().unwrap().definition.clone()
     }
     pub fn expression(&self) -> Expression {
         Expression::variable(&self.name)
@@ -149,6 +174,7 @@ pub struct ThreadBuilder {
     cursor: Option<String>,
     next_node: usize,
     pending_mutations: Vec<VariableMutation>,
+    variables: Vec<Variable>,
     errors: Vec<WorkflowError>,
     pub default_task_timeout: i32,
     pub default_task_retries: i32,
@@ -163,6 +189,7 @@ impl ThreadBuilder {
             cursor: None,
             next_node: 0,
             pending_mutations: Vec::new(),
+            variables: Vec::new(),
             errors: Vec::new(),
             default_task_timeout: 0,
             default_task_retries: 0,
@@ -235,17 +262,18 @@ impl ThreadBuilder {
         }
         NodeOutput { name }
     }
+    /// Declare a variable in this thread. The returned handle shares its definition,
+    /// so options set on it later still apply.
     pub fn declare(&mut self, variable: Variable) -> Variable {
-        if self.spec.variable_defs.iter().any(|existing| {
-            existing
-                .var_def
-                .as_ref()
-                .is_some_and(|definition| definition.name == variable.name)
-        }) {
+        if self
+            .variables
+            .iter()
+            .any(|existing| existing.name == variable.name)
+        {
             self.errors
                 .push(WorkflowError::InvalidName(variable.name.clone()));
         } else {
-            self.spec.variable_defs.push(variable.definition.clone());
+            self.variables.push(variable.clone());
         }
         variable
     }
@@ -257,6 +285,18 @@ impl ThreadBuilder {
     }
     pub fn declare_bool(&mut self, name: impl Into<String>) -> Variable {
         self.declare(Variable::typed::<bool>(name))
+    }
+    pub fn declare_double(&mut self, name: impl Into<String>) -> Variable {
+        self.declare(Variable::typed::<f64>(name))
+    }
+    pub fn declare_json_obj(&mut self, name: impl Into<String>) -> Variable {
+        self.declare(Variable::primitive(name, VariableType::JsonObj))
+    }
+    pub fn declare_json_arr(&mut self, name: impl Into<String>) -> Variable {
+        self.declare(Variable::primitive(name, VariableType::JsonArr))
+    }
+    pub fn declare_struct<T: StructSchema>(&mut self, name: impl Into<String>) -> Variable {
+        self.declare(Variable::typed::<T>(name))
     }
     pub fn execute(
         &mut self,
@@ -630,6 +670,13 @@ impl ThreadBuilder {
             .ok_or_else(|| WorkflowError::UnknownNode(output.name.clone()))
     }
     pub fn finish(mut self) -> Result<(ThreadSpec, HashMap<String, ThreadSpec>), WorkflowError> {
+        for variable in &self.variables {
+            let mut state = variable.state.lock().unwrap();
+            if let Some(error) = state.error.take() {
+                return Err(error);
+            }
+            self.spec.variable_defs.push(state.definition.clone());
+        }
         if let Some(error) = self.errors.pop() {
             return Err(error);
         }

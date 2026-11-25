@@ -22,6 +22,21 @@ pub trait LittleHorseValue: Sized {
         false
     }
 }
+/// A native value accepted where a `VariableValue` is needed, such as variable defaults.
+/// Covers every `LittleHorseValue` plus `&str`.
+pub trait IntoValue {
+    fn into_value(self) -> Result<VariableValue, TypeError>;
+}
+impl<T: LittleHorseValue> IntoValue for T {
+    fn into_value(self) -> Result<VariableValue, TypeError> {
+        self.to_lh()
+    }
+}
+impl IntoValue for &str {
+    fn into_value(self) -> Result<VariableValue, TypeError> {
+        self.to_string().to_lh()
+    }
+}
 macro_rules! primitive {
     ($rust:ty, $variant:ident, $kind:ident, $label:literal) => {
         impl LittleHorseValue for $rust {

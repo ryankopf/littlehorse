@@ -1,7 +1,7 @@
 //! A parent workflow exposes a public variable; a separately started child workflow
 //! inherits and reads it.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Variable, Workflow,
+    ClientConfig, EventOptions, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType, WfRunVariableAccessLevel},
     worker::Worker,
 };
@@ -12,11 +12,10 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn parent_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-hierarchical-workflow", |thread| {
-        let name = thread.declare(
-            Variable::typed::<String>("input-name")
-                .default_value("Ada".to_string().to_lh().unwrap())
-                .access(WfRunVariableAccessLevel::PublicVar),
-        );
+        let name = thread
+            .declare_str("input-name")
+            .with_default("Ada")
+            .access(WfRunVariableAccessLevel::PublicVar);
         thread.wait_for_event(EventOptions::new("rust-hierarchy-finished").timeout(60.into()));
         thread.return_value(name.expression());
         Ok(())
@@ -25,9 +24,9 @@ fn parent_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
 
 fn child_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Ok(Workflow::define("rust-hierarchical-child", |thread| {
-        let name = thread.declare(
-            Variable::typed::<String>("input-name").access(WfRunVariableAccessLevel::InheritedVar),
-        );
+        let name = thread
+            .declare_str("input-name")
+            .access(WfRunVariableAccessLevel::InheritedVar);
         let output = thread.execute("rust-hierarchy-greet", [name.expression()]);
         thread.return_value(output.expression());
         Ok(())

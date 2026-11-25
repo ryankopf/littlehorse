@@ -49,13 +49,11 @@ and native structs.
 ## Workflows
 
 ```rust
-use littlehorse::{Expression, LittleHorseValue, Variable, Workflow};
+use littlehorse::Workflow;
 use littlehorse::proto::VariableMutationType;
 
 let workflow = Workflow::define("count-to-three", |thread| {
-    let count = thread.declare(
-        Variable::typed::<i64>("count").default_value(0_i64.to_lh().unwrap())
-    );
+    let count = thread.declare_int("count").with_default(0);
     thread.while_loop(count.expression().less_than(3), |thread| {
         thread.mutate(&count, VariableMutationType::Add, 1.into());
         Ok(())
@@ -74,6 +72,12 @@ waits, interrupts, error/exception handlers, user tasks, and timer actions.
 
 Use `TaskOptions` for timeout/retry/backoff, `EventOptions` for timeout/correlation,
 and `Variable` for required/searchable/masked/default/access/index options.
+Declare variables with `declare_str`, `declare_int`, `declare_bool`, `declare_double`,
+`declare_json_obj`, `declare_json_arr`, or `declare_struct::<T>`, and chain options:
+`thread.declare_str("name").with_default("world").searchable()`. Variables share their
+definition, so options can also be set after declaring, as in the other SDKs.
+`with_default` accepts native values; a value that cannot be converted is returned
+as an error from `Workflow::define`.
 `Expression` supports arithmetic, comparisons, boolean operations, collection
 operations, formatting, casts, JSON paths, typed paths, struct builders, and maps.
 `ThreadBuilder::append` and `node_mut` expose advanced protobuf settings.

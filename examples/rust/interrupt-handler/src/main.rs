@@ -1,6 +1,6 @@
 //! Handles an event in an interrupt thread while the main thread is waiting.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Variable, Workflow,
+    ClientConfig, EventOptions, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType, VariableMutationType},
     worker::Worker,
 };
@@ -11,9 +11,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-interrupt-handler", |thread| {
-        let count = thread.declare(
-            Variable::typed::<i64>("interrupt-count").default_value(0_i64.to_lh().unwrap()),
-        );
+        let count = thread.declare_int("interrupt-count").with_default(0);
         thread.interrupt("rust-interrupt", "on-interrupt", |handler| {
             handler.execute("rust-interrupt-notify", ["Interrupted!".into()]);
             handler.mutate(&count, VariableMutationType::Add, 1.into());

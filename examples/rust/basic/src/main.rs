@@ -1,7 +1,7 @@
 //! A minimal greeting workflow:
 //! 1. Declare a "name" variable of type String.
 //! 2. Pass that variable into the "rust-basic-greet" task and return its output.
-use littlehorse::{ClientConfig, LittleHorseValue, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
 use tokio::sync::watch;
 
@@ -9,9 +9,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-basic", |thread| {
-        let name = thread.declare(
-            Variable::typed::<String>("name").default_value("world".to_string().to_lh().unwrap()),
-        );
+        let name = thread.declare_str("name").with_default("world");
         let greeting = thread.execute("rust-basic-greet", [name.expression()]);
         thread.return_value(greeting.expression());
         Ok(())

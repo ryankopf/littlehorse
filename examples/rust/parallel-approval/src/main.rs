@@ -1,7 +1,7 @@
 //! Fans out one human approval thread per reviewer, then joins all threads.
 use littlehorse::{
-    ClientConfig, LittleHorseValue, Variable, Workflow,
-    proto::{VariableMutationType, VariableType, WaitForThreadsStrategy},
+    ClientConfig, Workflow,
+    proto::{VariableMutationType, WaitForThreadsStrategy},
     schema::UserTaskSchema,
     to_value,
 };
@@ -12,18 +12,17 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 fn workflow() -> Result<Workflow, Error> {
     let reviewers = to_value(&serde_json::json!(["alice", "bob"]))?;
     Ok(Workflow::define("rust-parallel-approval", |thread| {
-        let reviewers = thread.declare(
-            Variable::primitive("reviewers", VariableType::JsonArr).default_value(reviewers),
-        );
-        let rejections = thread
-            .declare(Variable::typed::<i64>("rejections").default_value(0_i64.to_lh().unwrap()));
+        let reviewers = thread
+            .declare_json_arr("reviewers")
+            .default_value(reviewers);
+        let rejections = thread.declare_int("rejections").with_default(0);
         let approvals = thread.for_each(
             "one-approval",
             reviewers.expression(),
             HashMap::new(),
             |child| {
                 // INPUT is the foreach element supplied by LittleHorse.
-                let reviewer = child.declare(Variable::typed::<String>("INPUT"));
+                let reviewer = child.declare_str("INPUT");
                 let answer = child.user_task(
                     "rust-parallel-review",
                     Some(reviewer.expression()),

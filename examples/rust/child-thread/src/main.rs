@@ -1,7 +1,5 @@
 //! Spawns a child thread with an input, waits for it, and returns the variable it set.
-use littlehorse::{
-    ClientConfig, Variable, Workflow, proto::WaitForThreadsStrategy, worker::Worker,
-};
+use littlehorse::{ClientConfig, Workflow, proto::WaitForThreadsStrategy, worker::Worker};
 use std::{collections::HashMap, path::PathBuf};
 use tokio::sync::watch;
 
@@ -14,7 +12,7 @@ fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
             "greeting-child",
             HashMap::from([("name".into(), "Ada".into())]),
             |child| {
-                let name = child.declare(Variable::typed::<String>("name"));
+                let name = child.declare_str("name");
                 let output = child.execute("rust-child-greet", [name.expression()]);
                 child.assign(&result, output.expression());
                 Ok(())

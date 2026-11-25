@@ -21,6 +21,8 @@ pub enum WorkflowError {
     ExitEdges(String),
     #[error("node has no operation: {0}")]
     MissingOperation(String),
+    #[error("invalid default for variable {0}: {1}")]
+    InvalidDefault(String, crate::types::TypeError),
 }
 #[derive(Clone, Debug)]
 pub struct Expression(pub VariableAssignment);

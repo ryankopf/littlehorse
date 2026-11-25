@@ -1,6 +1,6 @@
 //! Derives nested StructDefs, looks up a vehicle owner, and passes the typed result
 //! to a second task.
-use littlehorse::{ClientConfig, LittleHorseValue, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, LittleHorseValue, Workflow, worker::Worker};
 use std::path::PathBuf;
 use tokio::{sync::watch, task::JoinSet};
 
@@ -28,21 +28,20 @@ struct ParkingTicket {
     license_plate: String,
 }
 
-fn workflow() -> Result<Workflow, Error> {
-    let ticket = ParkingTicket {
-        make: "Toyota".into(),
-        model: "Camry".into(),
-        license_plate: "ABC-123".into(),
-    }
-    .to_lh()?;
-    Ok(Workflow::define("rust-struct-def", |thread| {
-        let ticket =
-            thread.declare(Variable::typed::<ParkingTicket>("ticket").default_value(ticket));
+fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
+    Workflow::define("rust-struct-def", |thread| {
+        let ticket = thread
+            .declare_struct::<ParkingTicket>("ticket")
+            .with_default(ParkingTicket {
+                make: "Toyota".into(),
+                model: "Camry".into(),
+                license_plate: "ABC-123".into(),
+            });
         let owner = thread.execute("rust-ticket-owner", [ticket.expression()]);
         let result = thread.execute("rust-mail-ticket", [owner.expression()]);
         thread.return_value(result.expression());
         Ok(())
-    })?)
+    })
 }
 
 fn owner_worker() -> Worker {

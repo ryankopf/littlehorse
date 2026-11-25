@@ -1,5 +1,5 @@
 //! Casts a string input to a double, then casts the double task output to an integer.
-use littlehorse::{ClientConfig, LittleHorseValue, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, LittleHorseValue, Workflow, worker::Worker};
 use std::path::PathBuf;
 use tokio::{sync::watch, task::JoinSet};
 
@@ -7,10 +7,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-casting", |thread| {
-        let text = thread.declare(
-            Variable::typed::<String>("string-number")
-                .default_value("3.14".to_string().to_lh().unwrap()),
-        );
+        let text = thread.declare_str("string-number").with_default("3.14");
         let discounted = thread.execute(
             "rust-casting-discount",
             [text.expression().cast(f64::type_definition())],

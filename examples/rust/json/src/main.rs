@@ -1,7 +1,5 @@
 //! Extracts JSON paths from a JSON object variable and passes them to two tasks.
-use littlehorse::{
-    ClientConfig, Expression, Variable, Workflow, proto::VariableType, to_value, worker::Worker,
-};
+use littlehorse::{ClientConfig, Expression, Workflow, to_value, worker::Worker};
 use std::path::PathBuf;
 use tokio::{sync::watch, task::JoinSet};
 
@@ -11,8 +9,7 @@ fn workflow() -> Result<Workflow, Error> {
     let person =
         to_value(&serde_json::json!({"name":"Ada","car":{"brand":"Toyota","model":"Camry"}}))?;
     Ok(Workflow::define("rust-json", |thread| {
-        let person = thread
-            .declare(Variable::primitive("person", VariableType::JsonObj).default_value(person));
+        let person = thread.declare_json_obj("person").default_value(person);
         thread.execute("rust-json-greet", [person.expression().json_path("$.name")]);
         let car = thread.execute(
             "rust-json-car",

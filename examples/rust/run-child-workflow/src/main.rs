@@ -1,5 +1,5 @@
 //! Registers a separate child WfSpec, invokes it from a parent, and returns its result.
-use littlehorse::{ClientConfig, Variable, Workflow, worker::Worker};
+use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::{collections::HashMap, path::PathBuf};
 use tokio::sync::watch;
 
@@ -7,7 +7,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn child_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-greeting-child-workflow", |thread| {
-        let name = thread.declare(Variable::typed::<String>("name").required());
+        let name = thread.declare_str("name").required();
         let output = thread.execute("rust-child-workflow-greet", [name.expression()]);
         thread.return_value(output.expression());
         Ok(())

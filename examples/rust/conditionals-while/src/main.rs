@@ -1,7 +1,5 @@
 //! Eats donuts in a workflow loop until the counter reaches zero.
-use littlehorse::{
-    ClientConfig, LittleHorseValue, Variable, Workflow, proto::VariableMutationType, worker::Worker,
-};
+use littlehorse::{ClientConfig, Workflow, proto::VariableMutationType, worker::Worker};
 use std::path::PathBuf;
 use tokio::sync::watch;
 
@@ -9,9 +7,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
     Workflow::define("rust-conditionals-while", |thread| {
-        let donuts = thread.declare(
-            Variable::typed::<i64>("number-of-donuts").default_value(3_i64.to_lh().unwrap()),
-        );
+        let donuts = thread.declare_int("number-of-donuts").with_default(3);
         thread.while_loop(donuts.expression().greater_than(0), |thread| {
             thread.mutate(&donuts, VariableMutationType::Subtract, 1.into());
             thread.execute("rust-eating-donut", [donuts.expression()]);

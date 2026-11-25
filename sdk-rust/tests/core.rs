@@ -131,17 +131,15 @@ fn credentials_are_redacted() {
 fn mutation_only_branches_keep_mutations_on_the_matching_edge() {
     let workflow = Workflow::define("conditional-mutation", |thread| {
         let count = thread.declare_int("count");
-        thread.if_else(
-            count.expression().equals(3),
-            |thread| {
-                thread.assign(&count, 103.into());
+        thread
+            .do_if(count.expression().equals(3), |thread| {
+                thread.assign(&count, 103);
                 Ok(())
-            },
-            |thread| {
+            })
+            .do_else(|thread| {
                 thread.fail("bad-count", "unexpected count", None);
                 Ok(())
-            },
-        )?;
+            });
         thread.return_value(count.expression());
         Ok(())
     })
@@ -158,18 +156,19 @@ fn mutation_only_branches_keep_mutations_on_the_matching_edge() {
 fn exhaustive_conditional_chain_with_returns_compiles() {
     let request = Workflow::define("exhaustive-return", |thread| {
         let condition = thread.declare_bool("condition");
-        let branch = thread.if_branch(condition.expression(), |thread| {
-            thread.return_value("yes".into());
-            Ok(())
-        })?;
-        thread.else_if(&branch, condition.expression().negate(), |thread| {
-            thread.return_value("maybe".into());
-            Ok(())
-        })?;
-        thread.otherwise(&branch, |thread| {
-            thread.return_value("no".into());
-            Ok(())
-        })
+        thread
+            .do_if(condition.expression(), |thread| {
+                thread.return_value("yes");
+                Ok(())
+            })
+            .do_else_if(condition.expression().negate(), |thread| {
+                thread.return_value("maybe");
+                Ok(())
+            })
+            .do_else(|thread| {
+                thread.return_value("no");
+                Ok(())
+            });
     })
     .unwrap()
     .build()

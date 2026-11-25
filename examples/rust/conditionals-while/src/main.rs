@@ -1,20 +1,17 @@
 //! Eats donuts in a workflow loop until the counter reaches zero.
 use littlehorse::{ClientConfig, Workflow, proto::VariableMutationType, worker::Worker};
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-conditionals-while", |thread| {
-        let donuts = thread.declare_int("number-of-donuts").with_default(3);
-        thread.while_loop(donuts.expression().greater_than(0), |thread| {
-            thread.mutate(&donuts, VariableMutationType::Subtract, 1.into());
-            thread.execute("rust-eating-donut", [donuts.expression()]);
-            Ok(())
-        })?;
-        thread.return_value(donuts.expression());
-        Ok(())
+    Workflow::define("rust-conditionals-while", |wf| {
+        let donuts = wf.declare_int("number-of-donuts").with_default(3);
+        wf.while_loop(donuts.greater_than(0), |wf| {
+            donuts.mutate(VariableMutationType::Subtract, 1);
+            wf.execute("rust-eating-donut", &donuts);
+        });
+        wf.return_value(&donuts);
     })
 }
 
@@ -47,12 +44,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-conditionals-while. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

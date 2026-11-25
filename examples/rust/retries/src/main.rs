@@ -1,22 +1,19 @@
 //! Retries a technical task failure, using the per-run attempt number.
 use littlehorse::{
-    ClientConfig, TaskOptions, Workflow,
+    ClientConfig, Workflow,
     worker::{TaskFailure, Worker},
 };
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-retries", |thread| {
-        let output = thread.execute_with(
-            TaskOptions::new("rust-retry-task", ["retry me".into()])
-                .retries(2)
-                .timeout(10),
-        );
-        thread.return_value(output.expression());
-        Ok(())
+    Workflow::define("rust-retries", |wf| {
+        let output = wf
+            .execute("rust-retry-task", "retry me")
+            .with_retries(2)
+            .timeout(10);
+        wf.return_value(&output);
     })
 }
 
@@ -53,12 +50,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-retries. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

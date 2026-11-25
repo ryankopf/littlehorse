@@ -62,7 +62,7 @@ pub fn base_workflow(
                 thread.do_if(variable.expression().greater_than(10), |thread| {
                     thread.execute("big", []);
                     Ok(())
-                })?;
+                });
             }
             "do-while" => {
                 thread.declare_int("remaining");
@@ -108,7 +108,7 @@ pub fn base_workflow(
                 thread.spawn("child", HashMap::new(), |child| {
                     child.execute("child-task", []);
                     Ok(())
-                })?;
+                });
             }
             "spawn-thread-for-each" => {
                 thread.declare(Variable::primitive("items", VariableType::JsonArr));
@@ -117,31 +117,31 @@ pub fn base_workflow(
                 thread.spawn("child", HashMap::new(), |child| {
                     child.execute("child-task", []);
                     Ok(())
-                })?;
+                });
             }
             "spawned-thread-number" => {
                 thread.declare_int("num");
                 thread.spawn("child", HashMap::new(), |child| {
                     child.execute("child-task", []);
                     Ok(())
-                })?;
+                });
             }
             "spawned-threads-of" => {
                 let first = thread.spawn("child-a", HashMap::new(), |child| {
                     child.execute("child-a-task", []);
                     Ok(())
-                })?;
+                });
                 thread.spawn("child-b", HashMap::new(), |child| {
                     child.execute("child-b-task", []);
                     Ok(())
-                })?;
+                });
                 thread.wait_for_threads(&[first], WaitForThreadsStrategy::WaitForAll);
             }
             case if case.starts_with("wait-threads-handle-") => {
                 let child = thread.spawn("child", HashMap::new(), |child| {
                     child.execute("child-task", []);
                     Ok(())
-                })?;
+                });
                 thread.wait_for_threads(&[child], WaitForThreadsStrategy::WaitForAll);
             }
             "run-wf-inputs" => {

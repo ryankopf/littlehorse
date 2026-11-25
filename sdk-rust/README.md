@@ -52,14 +52,12 @@ and native structs.
 use littlehorse::Workflow;
 use littlehorse::proto::VariableMutationType;
 
-let workflow = Workflow::define("count-to-three", |thread| {
-    let count = thread.declare_int("count").with_default(0);
-    thread.while_loop(count.expression().less_than(3), |thread| {
-        thread.mutate(&count, VariableMutationType::Add, 1.into());
-        Ok(())
-    })?;
-    thread.return_value(count.expression());
-    Ok(())
+let workflow = Workflow::define("count-to-three", |wf| {
+    let count = wf.declare_int("count").with_default(0);
+    wf.while_loop(count.less_than(3), |_| {
+        count.mutate(VariableMutationType::Add, 1);
+    });
+    wf.return_value(&count);
 })?;
 let request = workflow.compile()?;
 # Ok::<(), littlehorse::WorkflowError>(())
@@ -70,14 +68,26 @@ loops, variable mutations, child threads and fan-out, all/any/first joins, child
 workflows, external/correlated events, emitted workflow events, sleeps, condition
 waits, interrupts, error/exception handlers, user tasks, and timer actions.
 
-Use `TaskOptions` for timeout/retry/backoff, `EventOptions` for timeout/correlation,
-and `Variable` for required/searchable/masked/default/access/index options.
+As in the other SDKs, options chain on the node you just added:
+`wf.execute("charge", &order).with_retries(3).timeout(10)`,
+`wf.wait_for_event("paid").timeout(60).with_correlation_id(&order_id)`, and
+`wf.assign_user_task_to_user("review", "alice").with_notes("Approve?")`. Conditionals
+chain the same way: `wf.do_if(a, |_| ...).do_else_if(b, |_| ...).do_else(|_| ...)`.
+`TaskOptions` and `EventOptions` remain for building node options up front, and
+`Variable` holds required/searchable/masked/default/access/index options.
 Declare variables with `declare_str`, `declare_int`, `declare_bool`, `declare_double`,
 `declare_json_obj`, `declare_json_arr`, or `declare_struct::<T>`, and chain options:
-`thread.declare_str("name").with_default("world").searchable()`. Variables share their
+`wf.declare_str("name").with_default("world").searchable()`. Variables share their
 definition, so options can also be set after declaring, as in the other SDKs.
 `with_default` accepts native values; a value that cannot be converted is returned
 as an error from `Workflow::define`.
+
+Like the other SDKs, variables and node outputs work directly as task inputs and in
+expressions: `wf.execute("greet", &name)`, `wf.execute("notify", (&full_name, &email))`,
+`donuts.less_than(10)`. `name.assign(value)` and `name.mutate(op, value)` apply at the
+current point of the thread being built, including inside branches and child threads.
+Body closures can return `()` or `Result<(), WorkflowError>`; builder problems are
+collected and returned from `Workflow::define`.
 `Expression` supports arithmetic, comparisons, boolean operations, collection
 operations, formatting, casts, JSON paths, typed paths, struct builders, and maps.
 `ThreadBuilder::append` and `node_mut` expose advanced protobuf settings.
@@ -165,6 +175,8 @@ reconciles assigned hosts, reconnects streams, and shares an execution limit acr
 hosts. `run(client, shutdown)` polls an explicit single endpoint. `health()` exposes
 registration, cluster health, assignment, connections, and errors through a watch channel.
 Configure `concurrency`, `heartbeat_interval`, `reconnect_delay`, and `drain_timeout`.
+`worker::start(config, workers)` runs workers until Ctrl-C and then drains them, like
+`start` in the other SDKs.
 
 A watch value of true, or closing the sender, stops polling and drains accepted
 work. The drain deadline cancels remaining handlers and returns an error. Handler

@@ -63,24 +63,22 @@ async fn branches_loops_and_parallel_threads_execute_correctly() -> Result<(), E
         let count =
             thread.declare(Variable::typed::<i64>("count").default_value(0_i64.to_lh().unwrap()));
         thread.while_loop(count.expression().less_than(3), |thread| {
-            thread.mutate(&count, VariableMutationType::Add, 1.into());
+            thread.mutate(&count, VariableMutationType::Add, 1);
             Ok(())
-        })?;
-        thread.if_else(
-            count.expression().equals(3),
-            |thread| {
+        });
+        thread
+            .do_if(count.expression().equals(3), |thread| {
                 thread.assign(&count, count.expression().plus(100));
                 Ok(())
-            },
-            |thread| {
+            })
+            .do_else(|thread| {
                 thread.fail("wrong-loop-result", "count must equal three", None);
                 Ok(())
-            },
-        )?;
+            });
         let child = thread.spawn("child", HashMap::new(), |thread| {
-            thread.return_value("child-result".into());
+            thread.return_value("child-result");
             Ok(())
-        })?;
+        });
         thread.wait_for_threads(&[child], WaitForThreadsStrategy::WaitForAll);
         thread.return_value(count.expression());
         Ok(())
@@ -105,7 +103,7 @@ async fn events_and_human_tasks_resume_workflows() -> Result<(), Error> {
         })
         .await?;
     let workflow = Workflow::define(unique("event-wf"), |thread| {
-        let output = thread.wait_for_event(EventOptions::new(&event).timeout(30.into()));
+        let output = thread.wait_for_event(EventOptions::new(&event).timeout(30));
         thread.return_value(output.expression());
         Ok(())
     })?;

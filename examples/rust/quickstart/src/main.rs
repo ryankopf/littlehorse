@@ -1,6 +1,5 @@
 use littlehorse::{
-    Client, ClientConfig, EventOptions, LittleHorseValue, TaskOptions, Workflow,
-    dsl::FailureFilter,
+    Client, ClientConfig, LittleHorseValue, Workflow,
     proto::{
         CorrelatedEventConfig, LhErrorType, PutExternalEventDefRequest, ReturnType, VariableDef,
         WfSpec,
@@ -8,7 +7,6 @@ use littlehorse::{
     worker::{TaskFailure, Worker},
 };
 use std::path::PathBuf;
-use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 const VERIFY_IDENTITY: &str = "verify-identity";
@@ -17,58 +15,32 @@ const NOTIFY_NOT_VERIFIED: &str = "notify-customer-not-verified";
 const IDENTITY_VERIFIED: &str = "identity-verified";
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("quickstart", |thread| {
-        let full_name = thread.declare_str("full-name").searchable().required();
-        let email = thread.declare_str("email").searchable().required();
-        let ssn = thread.declare_int("ssn").masked().required();
-        let identity_verified = thread.declare_bool(IDENTITY_VERIFIED).searchable();
-        thread.execute_with(
-            TaskOptions::new(
-                VERIFY_IDENTITY,
-                [full_name.expression(), email.expression(), ssn.expression()],
-            )
-            .retries(3),
-        );
-        let result = thread.wait_for_event(
-            EventOptions::new(IDENTITY_VERIFIED)
-                .timeout(300.into())
-                .correlation(email.expression(), false),
-        );
-        thread.handle(
-            &result,
-            FailureFilter::Error(Some(LhErrorType::Timeout)),
-            |handler| {
-                handler.execute(
-                    NOTIFY_NOT_VERIFIED,
-                    [full_name.expression(), email.expression()],
-                );
-                handler.fail(
-                    "customer-not-verified",
-                    "Unable to verify customer identity in time.",
-                    None,
-                );
-                Ok(())
-            },
-        )?;
-        thread.assign(&identity_verified, result.expression());
-        thread.if_else(
-            identity_verified.expression().equals(true),
-            |thread| {
-                thread.execute(
-                    NOTIFY_VERIFIED,
-                    [full_name.expression(), email.expression()],
-                );
-                Ok(())
-            },
-            |thread| {
-                thread.execute(
-                    NOTIFY_NOT_VERIFIED,
-                    [full_name.expression(), email.expression()],
-                );
-                Ok(())
-            },
-        )?;
-        Ok(())
+    Workflow::define("quickstart", |wf| {
+        let full_name = wf.declare_str("full-name").searchable().required();
+        let email = wf.declare_str("email").searchable().required();
+        let ssn = wf.declare_int("ssn").masked().required();
+        let identity_verified = wf.declare_bool(IDENTITY_VERIFIED).searchable();
+        wf.execute(VERIFY_IDENTITY, (&full_name, &email, &ssn))
+            .with_retries(3);
+        let result = wf
+            .wait_for_event(IDENTITY_VERIFIED)
+            .timeout(300)
+            .with_correlation_id(&email);
+        wf.handle_error(&result, LhErrorType::Timeout, |handler| {
+            handler.execute(NOTIFY_NOT_VERIFIED, (&full_name, &email));
+            handler.fail(
+                "customer-not-verified",
+                "Unable to verify customer identity in time.",
+                None,
+            );
+        });
+        identity_verified.assign(&result);
+        wf.do_if(identity_verified.equals(true), |wf| {
+            wf.execute(NOTIFY_VERIFIED, (&full_name, &email));
+        })
+        .do_else(|wf| {
+            wf.execute(NOTIFY_NOT_VERIFIED, (&full_name, &email));
+        });
     })
 }
 
@@ -157,40 +129,13 @@ fn config() -> Result<ClientConfig, Error> {
     }
 }
 
-fn start_workers(
-    workers: Vec<Worker>,
-    config: ClientConfig,
-    shutdown: watch::Receiver<bool>,
-) -> JoinSet<Result<(), littlehorse::worker::WorkerError>> {
-    let mut tasks = JoinSet::new();
-    for worker in workers {
-        let config = config.clone();
-        let shutdown = shutdown.clone();
-        tasks.spawn(async move { worker.run_cluster(config, shutdown).await });
-    }
-    tasks
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     let config = config()?;
     let mut client = config.clone().connect().await?;
     let workers = workers();
     register(&mut client, &workers).await?;
-    let (shutdown, receiver) = watch::channel(false);
-    let mut tasks = start_workers(workers, config, receiver);
     println!("Quickstart registered. Task workers running; press Ctrl-C to stop.");
-    let result: Result<(), Error> = tokio::select! {
-        signal = tokio::signal::ctrl_c() => signal.map_err(Into::into),
-        result = tasks.join_next() => match result {
-            Some(Ok(Err(error))) => Err(error.into()),
-            Some(Err(error)) => Err(error.into()),
-            _ => Err("a task worker stopped unexpectedly".into()),
-        },
-    };
-    shutdown.send_replace(true);
-    while let Some(worker) = tasks.join_next().await {
-        worker??;
-    }
-    result
+    littlehorse::worker::start(config, workers).await?;
+    Ok(())
 }

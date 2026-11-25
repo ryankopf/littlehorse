@@ -23,6 +23,8 @@ pub enum WorkflowError {
     MissingOperation(String),
     #[error("invalid default for variable {0}: {1}")]
     InvalidDefault(String, crate::types::TypeError),
+    #[error("variable {0} was mutated before being declared in a thread")]
+    UndeclaredVariable(String),
 }
 #[derive(Clone, Debug)]
 pub struct Expression(pub VariableAssignment);
@@ -310,12 +312,18 @@ impl Expression {
             ..Default::default()
         })
     }
-    pub fn format(template: Expression, args: impl IntoIterator<Item = Expression>) -> Self {
+    /// Format a template such as `"Hello, {0}!"` with arguments given like task inputs:
+    /// a single value, a tuple such as `(&name, &age)`, or an array of expressions.
+    pub fn format(template: impl Into<Expression>, args: impl crate::dsl::TaskInputs) -> Self {
         Self(VariableAssignment {
             source: Some(variable_assignment::Source::FormatString(Box::new(
                 variable_assignment::FormatString {
-                    format: Some(Box::new(template.0)),
-                    args: args.into_iter().map(|value| value.0).collect(),
+                    format: Some(Box::new(template.into().0)),
+                    args: args
+                        .into_expressions()
+                        .into_iter()
+                        .map(|value| value.0)
+                        .collect(),
                 },
             ))),
             ..Default::default()

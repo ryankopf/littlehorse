@@ -1,38 +1,25 @@
 //! Handles technical task errors and named business exceptions separately.
 use littlehorse::{
     ClientConfig, Workflow,
-    dsl::FailureFilter,
     proto::{LhErrorType, LhTaskException},
     worker::{TaskFailure, Worker},
 };
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-error-handling", |thread| {
-        let kind = thread.declare_str("kind").with_default("technical");
-        let result = thread.declare_str("result");
-        let failed = thread.execute("rust-fail-task", [kind.expression()]);
-        thread.handle(
-            &failed,
-            FailureFilter::Error(Some(LhErrorType::TaskError)),
-            |handler| {
-                handler.assign(&result, "technical error handled".into());
-                Ok(())
-            },
-        )?;
-        thread.handle(
-            &failed,
-            FailureFilter::Exception(Some("declined".into())),
-            |handler| {
-                handler.assign(&result, "business exception handled".into());
-                Ok(())
-            },
-        )?;
-        thread.return_value(result.expression());
-        Ok(())
+    Workflow::define("rust-error-handling", |wf| {
+        let kind = wf.declare_str("kind").with_default("technical");
+        let result = wf.declare_str("result");
+        let failed = wf.execute("rust-fail-task", &kind);
+        wf.handle_error(&failed, LhErrorType::TaskError, |_| {
+            result.assign("technical error handled");
+        });
+        wf.handle_exception(&failed, "declined", |_| {
+            result.assign("business exception handled");
+        });
+        wf.return_value(&result);
     })
 }
 
@@ -72,12 +59,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-error-handling. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

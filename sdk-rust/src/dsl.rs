@@ -9,6 +9,33 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// The part of a thread's build state that variables also write to: the current node
+/// and the mutations waiting to be attached to its next outgoing edge.
+#[derive(Default)]
+struct ThreadState {
+    cursor: Option<String>,
+    pending_mutations: Vec<VariableMutation>,
+    errors: Vec<WorkflowError>,
+}
+impl ThreadState {
+    fn mutate(&mut self, variable: &str, operation: VariableMutationType, value: Expression) {
+        if self.cursor.is_none() {
+            self.errors.push(WorkflowError::UnreachableNode(
+                "mutation after return/fail".into(),
+            ));
+        }
+        self.pending_mutations.push(VariableMutation {
+            lhs_name: variable.into(),
+            operation: operation as i32,
+            rhs_value: Some(variable_mutation::RhsValue::RhsAssignment(value.0)),
+            ..Default::default()
+        });
+    }
+}
+/// The stack of threads currently being built; the innermost one receives mutations
+/// made through `Variable::assign` and `Variable::mutate`.
+type ActiveThreads = Arc<Mutex<Vec<Arc<Mutex<ThreadState>>>>>;
+
 /// A workflow variable. Clones share one definition, so options can be set before or
 /// after declaring it, like the other SDKs:
 /// `thread.declare_str("name").with_default("world").searchable()`.
@@ -18,10 +45,19 @@ pub struct Variable {
     pub name: String,
     state: Arc<Mutex<VariableState>>,
 }
-#[derive(Debug)]
 struct VariableState {
     definition: ThreadVarDef,
     error: Option<WorkflowError>,
+    active: Option<ActiveThreads>,
+}
+impl std::fmt::Debug for VariableState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VariableState")
+            .field("definition", &self.definition)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 impl Variable {
     pub fn new(name: impl Into<String>, variable_type: TypeDefinition) -> Self {
@@ -40,6 +76,7 @@ impl Variable {
             state: Arc::new(Mutex::new(VariableState {
                 definition,
                 error: None,
+                active: None,
             })),
         }
     }
@@ -95,6 +132,24 @@ impl Variable {
     pub fn expression(&self) -> Expression {
         Expression::variable(&self.name)
     }
+    /// Assign a value at this point in the thread currently being built, like
+    /// `variable.assign(...)` in the other SDKs.
+    pub fn assign(&self, value: impl Into<Expression>) {
+        self.mutate(VariableMutationType::Assign, value);
+    }
+    /// Mutate this variable at this point in the thread currently being built.
+    pub fn mutate(&self, operation: VariableMutationType, value: impl Into<Expression>) {
+        let active = self.state.lock().unwrap().active.clone();
+        let Some(thread) = active.and_then(|active| active.lock().unwrap().last().cloned()) else {
+            self.state.lock().unwrap().error =
+                Some(WorkflowError::UndeclaredVariable(self.name.clone()));
+            return;
+        };
+        thread
+            .lock()
+            .unwrap()
+            .mutate(&self.name, operation, value.into());
+    }
 }
 #[derive(Clone, Debug)]
 pub struct NodeOutput {
@@ -109,23 +164,138 @@ impl NodeOutput {
         }
     }
 }
+/// Expression methods available directly on variables and node outputs, so
+/// `donuts.less_than(10)` works without calling `.expression()` first.
+macro_rules! expression_methods {
+    ($($target:ty),*) => {$(
+        impl $target {
+            pub fn json_path(&self, path: impl Into<String>) -> Expression {
+                self.expression().json_path(path)
+            }
+            pub fn field(&self, field: impl Into<String>) -> Expression {
+                self.expression().field(field)
+            }
+            pub fn cast(&self, target_type: TypeDefinition) -> Expression {
+                self.expression().cast(target_type)
+            }
+            pub fn size(&self) -> Expression {
+                self.expression().size()
+            }
+            pub fn negate(&self) -> Expression {
+                self.expression().negate()
+            }
+            expression_methods!(@binary plus, minus, times, divided_by, pow, extend, and, or,
+                remove_if_present, remove_index, remove_key, equals, not_equals, less_than,
+                greater_than, less_or_equal, greater_or_equal, is_in, not_in);
+        }
+    )*};
+    (@binary $($method:ident),*) => {$(
+        pub fn $method(&self, rhs: impl Into<Expression>) -> Expression {
+            self.expression().$method(rhs)
+        }
+    )*};
+}
+expression_methods!(Variable, NodeOutput);
+
+/// Task inputs: `()` for none, a single value such as `&name`, a tuple of values such
+/// as `(&full_name, &email)`, or an array or `Vec` of `Expression`s.
+pub trait TaskInputs {
+    fn into_expressions(self) -> Vec<Expression>;
+}
+impl<const N: usize> TaskInputs for [Expression; N] {
+    fn into_expressions(self) -> Vec<Expression> {
+        self.into()
+    }
+}
+impl TaskInputs for Vec<Expression> {
+    fn into_expressions(self) -> Vec<Expression> {
+        self
+    }
+}
+impl TaskInputs for () {
+    fn into_expressions(self) -> Vec<Expression> {
+        Vec::new()
+    }
+}
+macro_rules! single_input {
+    ($($input:ty),*) => {$(
+        impl TaskInputs for $input {
+            fn into_expressions(self) -> Vec<Expression> {
+                vec![self.into()]
+            }
+        }
+    )*};
+}
+single_input!(
+    Expression,
+    &Variable,
+    &NodeOutput,
+    &TaskOutput,
+    &EventOutput,
+    &UserTaskOutput,
+    &str,
+    String,
+    i64,
+    i32,
+    bool
+);
+macro_rules! tuple_inputs {
+    ($(($($input:ident),+)),*) => {$(
+        impl<$($input: Into<Expression>),+> TaskInputs for ($($input,)+) {
+            #[allow(non_snake_case)]
+            fn into_expressions(self) -> Vec<Expression> {
+                let ($($input,)+) = self;
+                vec![$($input.into()),+]
+            }
+        }
+    )*};
+}
+tuple_inputs!(
+    (A),
+    (A, B),
+    (A, B, C),
+    (A, B, C, D),
+    (A, B, C, D, E),
+    (A, B, C, D, E, F)
+);
+
+/// What a thread body closure may return: `()` or `Result<(), WorkflowError>`.
+/// Builder errors are collected and returned from `Workflow::define` either way.
+pub trait BodyResult {
+    fn into_result(self) -> Result<(), WorkflowError>;
+}
+impl BodyResult for () {
+    fn into_result(self) -> Result<(), WorkflowError> {
+        Ok(())
+    }
+}
+impl BodyResult for Result<(), WorkflowError> {
+    fn into_result(self) -> Result<(), WorkflowError> {
+        self
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TaskOptions {
     pub task: TaskNode,
 }
 impl TaskOptions {
-    pub fn new(name: impl Into<String>, inputs: impl IntoIterator<Item = Expression>) -> Self {
-        let node::Node::Task(task) = crate::workflow::task(name, inputs) else {
+    pub fn new(name: impl Into<String>, inputs: impl TaskInputs) -> Self {
+        let node::Node::Task(task) = crate::workflow::task(name, inputs.into_expressions()) else {
             unreachable!()
         };
         Self { task }
     }
-    pub fn dynamic(name: Expression, inputs: impl IntoIterator<Item = Expression>) -> Self {
+    pub fn dynamic(name: Expression, inputs: impl TaskInputs) -> Self {
         Self {
             task: TaskNode {
                 task_to_execute: Some(task_node::TaskToExecute::DynamicTask(name.0)),
                 timeout_seconds: 0,
-                variables: inputs.into_iter().map(|input| input.0).collect(),
+                variables: inputs
+                    .into_expressions()
+                    .into_iter()
+                    .map(|input| input.0)
+                    .collect(),
                 ..Default::default()
             },
         }
@@ -156,47 +326,80 @@ impl EventOptions {
             },
         }
     }
-    pub fn timeout(mut self, seconds: Expression) -> Self {
-        self.event.timeout_seconds = Some(seconds.0);
+    pub fn timeout(mut self, seconds: impl Into<Expression>) -> Self {
+        self.event.timeout_seconds = Some(seconds.into().0);
         self
     }
-    pub fn correlation(mut self, key: Expression, masked: bool) -> Self {
-        self.event.correlation_key = Some(key.0);
+    pub fn correlation(mut self, key: impl Into<Expression>, masked: bool) -> Self {
+        self.event.correlation_key = Some(key.into().0);
         self.event.mask_correlation_key = masked;
         self
     }
 }
 /// A thread builder's closures execute once at definition time, never on workers.
+/// Builder methods never fail directly: problems are collected and returned from
+/// `Workflow::define`.
 pub struct ThreadBuilder {
     name: String,
     spec: ThreadSpec,
     children: HashMap<String, ThreadSpec>,
-    cursor: Option<String>,
     next_node: usize,
-    pending_mutations: Vec<VariableMutation>,
+    state: Arc<Mutex<ThreadState>>,
+    active: ActiveThreads,
     variables: Vec<Variable>,
-    errors: Vec<WorkflowError>,
+    edits: PendingEdits,
     pub default_task_timeout: i32,
     pub default_task_retries: i32,
     pub default_task_backoff: Option<ExponentialBackoffRetryPolicy>,
 }
 impl ThreadBuilder {
     pub fn new(name: impl Into<String>) -> Self {
+        Self::within(name, Arc::default())
+    }
+    /// A builder that is the innermost active thread of `active` until it finishes.
+    fn within(name: impl Into<String>, active: ActiveThreads) -> Self {
+        let state = Arc::<Mutex<ThreadState>>::default();
+        active.lock().unwrap().push(state.clone());
         let mut builder = Self {
             name: name.into(),
             spec: ThreadSpec::default(),
             children: HashMap::new(),
-            cursor: None,
             next_node: 0,
-            pending_mutations: Vec::new(),
+            state,
+            active,
             variables: Vec::new(),
-            errors: Vec::new(),
+            edits: PendingEdits::default(),
             default_task_timeout: 0,
             default_task_retries: 0,
             default_task_backoff: None,
         };
         builder.append(node::Node::Entrypoint(EntrypointNode {}));
         builder
+    }
+    fn cursor(&self) -> Option<String> {
+        self.state.lock().unwrap().cursor.clone()
+    }
+    fn set_cursor(&self, cursor: Option<String>) {
+        self.state.lock().unwrap().cursor = cursor;
+    }
+    fn take_cursor(&self) -> Option<String> {
+        self.state.lock().unwrap().cursor.take()
+    }
+    fn take_mutations(&self) -> Vec<VariableMutation> {
+        std::mem::take(&mut self.state.lock().unwrap().pending_mutations)
+    }
+    fn error(&self, error: WorkflowError) {
+        self.state.lock().unwrap().errors.push(error);
+    }
+    /// Run a body closure on this builder, recording any error it returns.
+    fn run<F, R>(&mut self, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        if let Err(error) = body(self).into_result() {
+            self.error(error);
+        }
     }
     fn unique_name(&mut self, prefix: &str) -> String {
         let name = format!("{}-{prefix}", self.next_node);
@@ -228,28 +431,32 @@ impl ThreadBuilder {
                 ..Default::default()
             });
     }
+    /// Attach the pending mutations to the last outgoing edge of `node`.
+    fn attach_mutations(&mut self, node: &str) {
+        let mutations = self.take_mutations();
+        self.spec
+            .nodes
+            .get_mut(node)
+            .unwrap()
+            .outgoing_edges
+            .last_mut()
+            .unwrap()
+            .variable_mutations = mutations;
+    }
     pub fn append(&mut self, operation: node::Node) -> NodeOutput {
-        if self.cursor.is_none() && !self.spec.nodes.is_empty() {
-            self.errors.push(WorkflowError::UnreachableNode(
+        if self.cursor().is_none() && !self.spec.nodes.is_empty() {
+            self.error(WorkflowError::UnreachableNode(
                 "code after return/fail".into(),
             ));
         }
         let terminal = matches!(operation, node::Node::Exit(_));
         let name = self.insert(operation);
-        if let Some(previous) = self.cursor.take() {
+        if let Some(previous) = self.take_cursor() {
             self.edge(&previous, &name, None);
-            let mutations = std::mem::take(&mut self.pending_mutations);
-            self.spec
-                .nodes
-                .get_mut(&previous)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = mutations;
+            self.attach_mutations(&previous);
         }
         if !terminal {
-            self.cursor = Some(name.clone());
+            self.set_cursor(Some(name.clone()));
         }
         if name.ends_with("-START_THREAD") || name.ends_with("-START_MULTIPLE_THREADS") {
             let kind = if name.ends_with("-START_THREAD") {
@@ -270,9 +477,9 @@ impl ThreadBuilder {
             .iter()
             .any(|existing| existing.name == variable.name)
         {
-            self.errors
-                .push(WorkflowError::InvalidName(variable.name.clone()));
+            self.error(WorkflowError::InvalidName(variable.name.clone()));
         } else {
+            variable.state.lock().unwrap().active = Some(self.active.clone());
             self.variables.push(variable.clone());
         }
         variable
@@ -298,75 +505,72 @@ impl ThreadBuilder {
     pub fn declare_struct<T: StructSchema>(&mut self, name: impl Into<String>) -> Variable {
         self.declare(Variable::typed::<T>(name))
     }
-    pub fn execute(
-        &mut self,
-        name: impl Into<String>,
-        inputs: impl IntoIterator<Item = Expression>,
-    ) -> NodeOutput {
+    pub fn execute(&mut self, name: impl Into<String>, inputs: impl TaskInputs) -> TaskOutput {
         let mut options = TaskOptions::new(name, inputs)
             .timeout(self.default_task_timeout)
             .retries(self.default_task_retries);
         options.task.exponential_backoff = self.default_task_backoff;
         self.execute_with(options)
     }
-    pub fn execute_with(&mut self, options: TaskOptions) -> NodeOutput {
-        self.append(node::Node::Task(options.task))
+    pub fn execute_with(&mut self, options: TaskOptions) -> TaskOutput {
+        let output = self.append(node::Node::Task(options.task));
+        self.typed_output(output)
     }
-    pub fn wait_for_event(&mut self, options: EventOptions) -> NodeOutput {
-        self.append(node::Node::ExternalEvent(options.event))
+    /// Wait for an external event. Options can be passed here or chained on the result:
+    /// `wf.wait_for_event("paid").timeout(60)`.
+    pub fn wait_for_event(&mut self, options: impl Into<EventOptions>) -> EventOutput {
+        let output = self.append(node::Node::ExternalEvent(options.into().event));
+        self.typed_output(output)
     }
-    pub fn throw_event(&mut self, name: impl Into<String>, content: Expression) -> NodeOutput {
+    pub fn throw_event(
+        &mut self,
+        name: impl Into<String>,
+        content: impl Into<Expression>,
+    ) -> NodeOutput {
         self.append(node::Node::ThrowEvent(ThrowEventNode {
             event_def_id: Some(WorkflowEventDefId { name: name.into() }),
-            content: Some(content.0),
+            content: Some(content.into().0),
         }))
     }
-    pub fn wait_for_condition(&mut self, condition: Expression) -> NodeOutput {
+    pub fn wait_for_condition(&mut self, condition: impl Into<Expression>) -> NodeOutput {
         self.append(node::Node::WaitForCondition(WaitForConditionNode {
             node_condition: Some(wait_for_condition_node::NodeCondition::Condition(
-                condition.0,
+                condition.into().0,
             )),
         }))
     }
-    pub fn sleep(&mut self, seconds: Expression) -> NodeOutput {
+    pub fn sleep(&mut self, seconds: impl Into<Expression>) -> NodeOutput {
         self.append(node::Node::Sleep(SleepNode {
-            sleep_length: Some(sleep_node::SleepLength::RawSeconds(seconds.0)),
+            sleep_length: Some(sleep_node::SleepLength::RawSeconds(seconds.into().0)),
         }))
     }
-    pub fn sleep_until(&mut self, timestamp: Expression) -> NodeOutput {
+    pub fn sleep_until(&mut self, timestamp: impl Into<Expression>) -> NodeOutput {
         self.append(node::Node::Sleep(SleepNode {
-            sleep_length: Some(sleep_node::SleepLength::Timestamp(timestamp.0)),
+            sleep_length: Some(sleep_node::SleepLength::Timestamp(timestamp.into().0)),
         }))
     }
-    pub fn sleep_until_iso(&mut self, timestamp: Expression) -> NodeOutput {
+    pub fn sleep_until_iso(&mut self, timestamp: impl Into<Expression>) -> NodeOutput {
         self.append(node::Node::Sleep(SleepNode {
-            sleep_length: Some(sleep_node::SleepLength::IsoDate(timestamp.0)),
+            sleep_length: Some(sleep_node::SleepLength::IsoDate(timestamp.into().0)),
         }))
     }
     pub fn mutate(
         &mut self,
         variable: &Variable,
         operation: VariableMutationType,
-        value: Expression,
+        value: impl Into<Expression>,
     ) {
-        if self.cursor.is_none() {
-            self.errors.push(WorkflowError::UnreachableNode(
-                "mutation after return/fail".into(),
-            ));
-        }
-        self.pending_mutations.push(VariableMutation {
-            lhs_name: variable.name.clone(),
-            operation: operation as i32,
-            rhs_value: Some(variable_mutation::RhsValue::RhsAssignment(value.0)),
-            ..Default::default()
-        });
+        self.state
+            .lock()
+            .unwrap()
+            .mutate(&variable.name, operation, value.into());
     }
-    pub fn assign(&mut self, variable: &Variable, value: Expression) {
+    pub fn assign(&mut self, variable: &Variable, value: impl Into<Expression>) {
         self.mutate(variable, VariableMutationType::Assign, value);
     }
-    pub fn return_value(&mut self, value: Expression) {
+    pub fn return_value(&mut self, value: impl Into<Expression>) {
         self.append(node::Node::Exit(ExitNode {
-            result: Some(exit_node::Result::ReturnContent(value.0)),
+            result: Some(exit_node::Result::ReturnContent(value.into().0)),
         }));
     }
     pub fn complete(&mut self) {
@@ -386,81 +590,70 @@ impl ThreadBuilder {
             })),
         }));
     }
-    pub fn if_else<F, G>(
-        &mut self,
-        condition: Expression,
-        then_body: F,
-        else_body: G,
-    ) -> Result<(), WorkflowError>
+    fn if_else<F, G, R, S>(&mut self, condition: Expression, then_body: F, else_body: G)
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
-        G: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        G: FnOnce(&mut Self) -> S,
+        R: BodyResult,
+        S: BodyResult,
     {
         let branch = self.append(node::Node::Nop(NopNode {})).name;
-        then_body(self)?;
+        self.run(then_body);
         let then_edge_count = self.spec.nodes[&branch].outgoing_edges.len();
-        let then_end = self.cursor.take();
+        let then_end = self.take_cursor();
         let merge = self.insert(node::Node::Nop(NopNode {}));
         if let Some(end) = then_end.as_ref().filter(|end| **end != branch) {
             self.edge(end, &merge, None);
-            self.spec
-                .nodes
-                .get_mut(end)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = std::mem::take(&mut self.pending_mutations);
+            self.attach_mutations(end);
         }
         if then_edge_count == 0 {
             self.edge(&branch, &merge, Some(condition));
-            self.spec
-                .nodes
-                .get_mut(&branch)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = std::mem::take(&mut self.pending_mutations);
+            self.attach_mutations(&branch);
         } else {
             self.spec.nodes.get_mut(&branch).unwrap().outgoing_edges[0].edge_condition =
                 Some(edge::EdgeCondition::Condition(condition.0));
         }
-        self.cursor = Some(branch.clone());
-        else_body(self)?;
-        let else_end = self.cursor.take();
+        self.set_cursor(Some(branch.clone()));
+        self.run(else_body);
+        let else_end = self.take_cursor();
         if let Some(end) = &else_end {
             self.edge(end, &merge, None);
-            self.spec
-                .nodes
-                .get_mut(end)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = std::mem::take(&mut self.pending_mutations);
+            self.attach_mutations(end);
         }
         if then_end.is_none() && else_end.is_none() {
             self.spec.nodes.remove(&merge);
-            self.cursor = None;
+            self.set_cursor(None);
         } else {
-            self.cursor = Some(merge);
+            self.set_cursor(Some(merge));
         }
-        Ok(())
     }
-    pub fn do_if<F>(&mut self, condition: Expression, body: F) -> Result<(), WorkflowError>
+    /// Start an if statement, like `doIf` in the other SDKs. Chain `do_else_if` and
+    /// `do_else` on the result:
+    /// `wf.do_if(a, |_| ...).do_else_if(b, |_| ...).do_else(|_| ...)`.
+    pub fn do_if<F, R>(&mut self, condition: impl Into<Expression>, body: F) -> IfStatement<'_>
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
-        self.if_else(condition, body, |_| Ok(()))
+        let index = self.next_node;
+        self.if_else(condition.into(), body, |_| ());
+        // An empty else branch always reaches the merge node, so the cursor is set.
+        let merge = self.cursor().unwrap_or_default();
+        IfStatement {
+            thread: self,
+            branch: format!("{index}-nop-NOP"),
+            merge,
+        }
     }
-    pub fn while_loop<F>(&mut self, condition: Expression, body: F) -> Result<(), WorkflowError>
+    pub fn while_loop<F, R>(&mut self, condition: impl Into<Expression>, body: F)
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
+        let condition: Expression = condition.into();
         let check = self.append(node::Node::Nop(NopNode {})).name;
-        body(self)?;
-        let body_end = self.cursor.clone();
+        self.run(body);
+        let body_end = self.cursor();
         let merge = self.append(node::Node::Nop(NopNode {})).name;
         if let Some(first) = self
             .spec
@@ -475,65 +668,70 @@ impl ThreadBuilder {
         self.edge(&check, &merge, Some(condition.clone().negate()));
         self.edge(&merge, &check, Some(condition));
         if body_end.is_none() {
-            self.errors.pop();
+            self.state.lock().unwrap().errors.pop();
         }
-        self.cursor = Some(merge);
-        Ok(())
+        self.set_cursor(Some(merge));
     }
-    fn child<F>(&mut self, name: &str, body: F) -> Result<(), WorkflowError>
+    fn child<F, R>(&mut self, name: &str, body: F)
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
         if name == self.name || self.children.contains_key(name) {
-            return Err(WorkflowError::InvalidName(name.into()));
+            self.error(WorkflowError::InvalidName(name.into()));
+            return;
         }
-        let mut child = Self::new(name);
+        let mut child = Self::within(name, self.active.clone());
         child.default_task_timeout = self.default_task_timeout;
         child.default_task_retries = self.default_task_retries;
         child.default_task_backoff = self.default_task_backoff;
-        body(&mut child)?;
-        let (spec, children) = child.finish()?;
-        self.children.insert(name.into(), spec);
-        for (name, spec) in children {
-            if name == self.name || self.children.insert(name.clone(), spec).is_some() {
-                return Err(WorkflowError::InvalidName(name));
+        let outcome = body(&mut child).into_result();
+        self.active.lock().unwrap().pop();
+        match outcome.and_then(|()| child.finish()) {
+            Ok((spec, children)) => {
+                self.children.insert(name.into(), spec);
+                for (name, spec) in children {
+                    if name == self.name || self.children.insert(name.clone(), spec).is_some() {
+                        self.error(WorkflowError::InvalidName(name));
+                    }
+                }
             }
+            Err(error) => self.error(error),
         }
-        Ok(())
     }
-    pub fn spawn<F>(
+    pub fn spawn<F, R>(
         &mut self,
         name: &str,
         inputs: HashMap<String, Expression>,
         body: F,
-    ) -> Result<NodeOutput, WorkflowError>
+    ) -> NodeOutput
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
-        self.child(name, body)?;
-        Ok(self.append(node::Node::StartThread(StartThreadNode {
+        self.child(name, body);
+        self.append(node::Node::StartThread(StartThreadNode {
             thread_spec_name: name.into(),
             variables: assignments(inputs),
-        })))
+        }))
     }
-    pub fn for_each<F>(
+    pub fn for_each<F, R>(
         &mut self,
         name: &str,
-        iterable: Expression,
+        iterable: impl Into<Expression>,
         inputs: HashMap<String, Expression>,
         body: F,
-    ) -> Result<NodeOutput, WorkflowError>
+    ) -> NodeOutput
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
-        self.child(name, body)?;
-        Ok(
-            self.append(node::Node::StartMultipleThreads(StartMultipleThreadsNode {
-                thread_spec_name: name.into(),
-                variables: assignments(inputs),
-                iterable: Some(iterable.0),
-            })),
-        )
+        self.child(name, body);
+        self.append(node::Node::StartMultipleThreads(StartMultipleThreadsNode {
+            thread_spec_name: name.into(),
+            variables: assignments(inputs),
+            iterable: Some(iterable.into().0),
+        }))
     }
     pub fn wait_for_threads(
         &mut self,
@@ -557,13 +755,13 @@ impl ThreadBuilder {
     }
     pub fn wait_for_thread_list(
         &mut self,
-        threads: Expression,
+        threads: impl Into<Expression>,
         strategy: WaitForThreadsStrategy,
     ) -> NodeOutput {
         self.append(node::Node::WaitForThreads(WaitForThreadsNode {
             strategy: strategy as i32,
             threads_to_wait_for: Some(wait_for_threads_node::ThreadsToWaitForOneOf::ThreadList(
-                threads.0,
+                threads.into().0,
             )),
             ..Default::default()
         }))
@@ -588,43 +786,36 @@ impl ThreadBuilder {
             child_wf_run_source_node: child.name.clone(),
         }))
     }
-    pub fn interrupt<F>(
-        &mut self,
-        event: &str,
-        handler_name: &str,
-        body: F,
-    ) -> Result<(), WorkflowError>
+    pub fn interrupt<F, R>(&mut self, event: &str, handler_name: &str, body: F)
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
-        self.child(handler_name, body)?;
+        self.child(handler_name, body);
         self.spec.interrupt_defs.push(InterruptDef {
             external_event_def_id: Some(ExternalEventDefId { name: event.into() }),
             handler_spec_name: handler_name.into(),
         });
-        Ok(())
     }
-    pub fn handle_failure<F>(
+    pub fn handle_failure<F, R>(
         &mut self,
         output: &NodeOutput,
         handler_name: &str,
         failure: Option<failure_handler_def::FailureToCatch>,
         body: F,
-    ) -> Result<(), WorkflowError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+    ) where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
-        self.child(handler_name, body)?;
-        self.spec
-            .nodes
-            .get_mut(&output.name)
-            .ok_or_else(|| WorkflowError::UnknownNode(output.name.clone()))?
-            .failure_handlers
-            .push(FailureHandlerDef {
-                handler_spec_name: handler_name.into(),
-                failure_to_catch: failure,
-            });
-        Ok(())
+        self.child(handler_name, body);
+        let handler = FailureHandlerDef {
+            handler_spec_name: handler_name.into(),
+            failure_to_catch: failure,
+        };
+        match self.spec.nodes.get_mut(&output.name) {
+            Some(node) => node.failure_handlers.push(handler),
+            None => self.error(WorkflowError::UnknownNode(output.name.clone())),
+        }
     }
     pub fn user_task(
         &mut self,
@@ -632,44 +823,39 @@ impl ThreadBuilder {
         user: Option<Expression>,
         group: Option<Expression>,
         notes: Option<Expression>,
-    ) -> NodeOutput {
-        self.append(node::Node::UserTask(UserTaskNode {
+    ) -> UserTaskOutput {
+        let output = self.append(node::Node::UserTask(UserTaskNode {
             user_task_def_name: name.into(),
             user_id: user.map(|value| value.0),
             user_group: group.map(|value| value.0),
             notes: notes.map(|value| value.0),
             ..Default::default()
-        }))
+        }));
+        self.typed_output(output)
     }
-    pub fn user_task_action(
-        &mut self,
-        output: &NodeOutput,
-        action: UtActionTrigger,
-    ) -> Result<(), WorkflowError> {
-        match &mut self
+    pub fn user_task_action(&mut self, output: &NodeOutput, action: UtActionTrigger) {
+        match self
             .spec
             .nodes
             .get_mut(&output.name)
-            .ok_or_else(|| WorkflowError::UnknownNode(output.name.clone()))?
-            .node
+            .map(|node| &mut node.node)
         {
-            Some(node::Node::UserTask(task)) => {
-                task.actions.push(action);
-                Ok(())
-            }
-            _ => Err(WorkflowError::UnknownNode(output.name.clone())),
+            Some(Some(node::Node::UserTask(task))) => task.actions.push(action),
+            _ => self.error(WorkflowError::UnknownNode(output.name.clone())),
         }
     }
     pub fn retention(&mut self, policy: ThreadRetentionPolicy) {
         self.spec.retention_policy = Some(policy);
     }
     pub fn node_mut(&mut self, output: &NodeOutput) -> Result<&mut Node, WorkflowError> {
+        self.apply_edits();
         self.spec
             .nodes
             .get_mut(&output.name)
             .ok_or_else(|| WorkflowError::UnknownNode(output.name.clone()))
     }
     pub fn finish(mut self) -> Result<(ThreadSpec, HashMap<String, ThreadSpec>), WorkflowError> {
+        self.apply_edits();
         for variable in &self.variables {
             let mut state = variable.state.lock().unwrap();
             if let Some(error) = state.error.take() {
@@ -677,10 +863,11 @@ impl ThreadBuilder {
             }
             self.spec.variable_defs.push(state.definition.clone());
         }
-        if let Some(error) = self.errors.pop() {
+        let errors = std::mem::take(&mut self.state.lock().unwrap().errors);
+        if let Some(error) = errors.into_iter().next() {
             return Err(error);
         }
-        if self.cursor.is_some() {
+        if self.cursor().is_some() {
             self.complete();
         }
         Ok((self.spec, self.children))
@@ -693,12 +880,15 @@ fn assignments(inputs: HashMap<String, Expression>) -> HashMap<String, VariableA
         .collect()
 }
 impl Workflow {
-    pub fn define<F>(name: impl Into<String>, body: F) -> Result<Self, WorkflowError>
+    /// Define a workflow. The body may return `()` or `Result<(), WorkflowError>`;
+    /// every problem found while building is returned here.
+    pub fn define<F, R>(name: impl Into<String>, body: F) -> Result<Self, WorkflowError>
     where
-        F: FnOnce(&mut ThreadBuilder) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut ThreadBuilder) -> R,
+        R: BodyResult,
     {
         let mut thread = ThreadBuilder::new("entrypoint");
-        body(&mut thread)?;
+        body(&mut thread).into_result()?;
         let (spec, children) = thread.finish()?;
         let mut workflow = Self::new(name);
         workflow.add_thread("entrypoint", spec)?;
@@ -806,38 +996,39 @@ impl FailureFilter {
     }
 }
 impl ThreadBuilder {
-    pub fn handle<F>(
-        &mut self,
-        output: &NodeOutput,
-        filter: FailureFilter,
-        body: F,
-    ) -> Result<(), WorkflowError>
+    pub fn handle<F, R>(&mut self, output: &NodeOutput, filter: FailureFilter, body: F)
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
         let name = handler_name(&output.name, &filter, false);
         self.handle_failure(output, &name, filter.wire(), body)
     }
-    pub fn handle_child_failure<F>(
+    pub fn handle_child_failure<F, R>(
         &mut self,
         output: &NodeOutput,
         filter: FailureFilter,
         body: F,
-    ) -> Result<(), WorkflowError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+    ) where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
     {
         let name = handler_name(&output.name, &filter, true);
-        self.child(&name, body)?;
-        match &mut self.node_mut(output)?.node {
-            Some(node::Node::WaitForThreads(wait)) => {
-                wait.per_thread_failure_handlers.push(FailureHandlerDef {
-                    handler_spec_name: name,
-                    failure_to_catch: filter.wire(),
-                });
-                Ok(())
+        self.child(&name, body);
+        let handler = FailureHandlerDef {
+            handler_spec_name: name,
+            failure_to_catch: filter.wire(),
+        };
+        match self
+            .spec
+            .nodes
+            .get_mut(&output.name)
+            .map(|node| &mut node.node)
+        {
+            Some(Some(node::Node::WaitForThreads(wait))) => {
+                wait.per_thread_failure_handlers.push(handler)
             }
-            _ => Err(WorkflowError::UnknownNode(output.name.clone())),
+            _ => self.error(WorkflowError::UnknownNode(output.name.clone())),
         }
     }
     pub fn run_workflow(
@@ -854,17 +1045,17 @@ impl ThreadBuilder {
             child_id: id.map(|id| id.0),
         }))
     }
-    pub fn user_task_cancellation_exception(
-        &mut self,
-        output: &NodeOutput,
-        name: Expression,
-    ) -> Result<(), WorkflowError> {
-        match &mut self.node_mut(output)?.node {
-            Some(node::Node::UserTask(task)) => {
-                task.on_cancellation_exception_name = Some(name.0);
-                Ok(())
+    pub fn user_task_cancellation_exception(&mut self, output: &NodeOutput, name: Expression) {
+        match self
+            .spec
+            .nodes
+            .get_mut(&output.name)
+            .map(|node| &mut node.node)
+        {
+            Some(Some(node::Node::UserTask(task))) => {
+                task.on_cancellation_exception_name = Some(name.0)
             }
-            _ => Err(WorkflowError::UnknownNode(output.name.clone())),
+            _ => self.error(WorkflowError::UnknownNode(output.name.clone())),
         }
     }
 }
@@ -902,116 +1093,323 @@ fn handler_name(node: &str, filter: &FailureFilter, child: bool) -> String {
         FailureFilter::Exception(None) => format!("exn-handler-{node}-FAILURE_TYPE_EXCEPTION"),
     }
 }
-#[derive(Clone, Debug)]
-pub struct BranchHandle {
+/// An if statement being built, returned by `ThreadBuilder::do_if`. It borrows the
+/// thread until the chain ends.
+pub struct IfStatement<'a> {
+    thread: &'a mut ThreadBuilder,
     branch: String,
     merge: String,
 }
-impl ThreadBuilder {
-    pub fn if_branch<F>(
-        &mut self,
-        condition: Expression,
-        body: F,
-    ) -> Result<BranchHandle, WorkflowError>
+impl IfStatement<'_> {
+    /// Add an `else if` branch, like `doElseIf` in the other SDKs.
+    pub fn do_else_if<F, R>(self, condition: impl Into<Expression>, body: F) -> Self
     where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
+        F: FnOnce(&mut ThreadBuilder) -> R,
+        R: BodyResult,
     {
-        let index = self.next_node;
-        self.do_if(condition, body)?;
-        let merge = self
-            .cursor
-            .clone()
-            .ok_or_else(|| WorkflowError::InvalidThread(self.name.clone()))?;
-        Ok(BranchHandle {
-            branch: format!("{index}-nop-NOP"),
+        let condition: Expression = condition.into();
+        let Self {
+            thread,
+            branch,
             merge,
-        })
-    }
-    pub fn else_if<F>(
-        &mut self,
-        branch: &BranchHandle,
-        condition: Expression,
-        body: F,
-    ) -> Result<(), WorkflowError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
-    {
-        self.spec
-            .nodes
-            .get_mut(&branch.branch)
-            .ok_or_else(|| WorkflowError::UnknownNode(branch.branch.clone()))?
-            .outgoing_edges
-            .pop();
-        let edge_count = self.spec.nodes[&branch.branch].outgoing_edges.len();
-        self.cursor = Some(branch.branch.clone());
-        body(self)?;
-        if self.spec.nodes[&branch.branch].outgoing_edges.len() == edge_count {
-            self.edge(&branch.branch, &branch.merge, Some(condition));
-            self.spec
-                .nodes
-                .get_mut(&branch.branch)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = std::mem::take(&mut self.pending_mutations);
+        } = self;
+        let Some(node) = thread.spec.nodes.get_mut(&branch) else {
+            thread.error(WorkflowError::UnknownNode(branch.clone()));
+            return Self {
+                thread,
+                branch,
+                merge,
+            };
+        };
+        // Replace the default edge to the merge node with this branch, then restore it.
+        node.outgoing_edges.pop();
+        let edge_count = node.outgoing_edges.len();
+        thread.set_cursor(Some(branch.clone()));
+        thread.run(body);
+        if thread.spec.nodes[&branch].outgoing_edges.len() == edge_count {
+            thread.edge(&branch, &merge, Some(condition));
+            thread.attach_mutations(&branch);
         } else {
-            self.spec
-                .nodes
-                .get_mut(&branch.branch)
-                .unwrap()
-                .outgoing_edges[edge_count]
-                .edge_condition = Some(edge::EdgeCondition::Condition(condition.0));
-            if let Some(end) = self.cursor.take() {
-                self.edge(&end, &branch.merge, None);
-                self.spec
-                    .nodes
-                    .get_mut(&end)
-                    .unwrap()
-                    .outgoing_edges
-                    .last_mut()
-                    .unwrap()
-                    .variable_mutations = std::mem::take(&mut self.pending_mutations);
+            thread.spec.nodes.get_mut(&branch).unwrap().outgoing_edges[edge_count].edge_condition =
+                Some(edge::EdgeCondition::Condition(condition.0));
+            if let Some(end) = thread.take_cursor() {
+                thread.edge(&end, &merge, None);
+                thread.attach_mutations(&end);
             }
         }
-        self.edge(&branch.branch, &branch.merge, None);
-        self.cursor = Some(branch.merge.clone());
-        Ok(())
-    }
-    pub fn otherwise<F>(&mut self, branch: &BranchHandle, body: F) -> Result<(), WorkflowError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), WorkflowError>,
-    {
-        self.spec
-            .nodes
-            .get_mut(&branch.branch)
-            .ok_or_else(|| WorkflowError::UnknownNode(branch.branch.clone()))?
-            .outgoing_edges
-            .pop();
-        self.cursor = Some(branch.branch.clone());
-        body(self)?;
-        if let Some(end) = self.cursor.take() {
-            self.edge(&end, &branch.merge, None);
-            self.spec
-                .nodes
-                .get_mut(&end)
-                .unwrap()
-                .outgoing_edges
-                .last_mut()
-                .unwrap()
-                .variable_mutations = std::mem::take(&mut self.pending_mutations);
+        thread.edge(&branch, &merge, None);
+        thread.set_cursor(Some(merge.clone()));
+        Self {
+            thread,
+            branch,
+            merge,
         }
-        let merge_is_reachable = self.spec.nodes.values().any(|node| {
+    }
+    /// Add the final `else` branch, like `doElse` in the other SDKs.
+    pub fn do_else<F, R>(self, body: F)
+    where
+        F: FnOnce(&mut ThreadBuilder) -> R,
+        R: BodyResult,
+    {
+        let Self {
+            thread,
+            branch,
+            merge,
+        } = self;
+        let Some(node) = thread.spec.nodes.get_mut(&branch) else {
+            thread.error(WorkflowError::UnknownNode(branch));
+            return;
+        };
+        node.outgoing_edges.pop();
+        thread.set_cursor(Some(branch.clone()));
+        thread.run(body);
+        if let Some(end) = thread.take_cursor() {
+            thread.edge(&end, &merge, None);
+            thread.attach_mutations(&end);
+        }
+        let merge_is_reachable = thread.spec.nodes.values().any(|node| {
             node.outgoing_edges
                 .iter()
-                .any(|edge| edge.sink_node_name == branch.merge)
+                .any(|edge| edge.sink_node_name == merge)
         });
         if merge_is_reachable {
-            self.cursor = Some(branch.merge.clone());
+            thread.set_cursor(Some(merge));
         } else {
-            self.spec.nodes.remove(&branch.merge);
-            self.cursor = None;
+            thread.spec.nodes.remove(&merge);
+            thread.set_cursor(None);
         }
-        Ok(())
+    }
+}
+/// Named failure handlers, matching `handleError`, `handleException`, and
+/// `handleAnyFailure` in the other SDKs.
+impl ThreadBuilder {
+    /// Handle one specific technical error, such as `LhErrorType::Timeout`.
+    pub fn handle_error<F, R>(&mut self, output: &NodeOutput, error: LhErrorType, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        self.handle(output, FailureFilter::Error(Some(error)), body)
+    }
+    /// Handle any technical error.
+    pub fn handle_any_error<F, R>(&mut self, output: &NodeOutput, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        self.handle(output, FailureFilter::Error(None), body)
+    }
+    /// Handle one named business exception thrown by a task.
+    pub fn handle_exception<F, R>(&mut self, output: &NodeOutput, name: &str, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        self.handle(output, FailureFilter::Exception(Some(name.into())), body)
+    }
+    /// Handle any business exception.
+    pub fn handle_any_exception<F, R>(&mut self, output: &NodeOutput, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        self.handle(output, FailureFilter::Exception(None), body)
+    }
+    /// Handle any failure, error or exception.
+    pub fn handle_any_failure<F, R>(&mut self, output: &NodeOutput, body: F)
+    where
+        F: FnOnce(&mut Self) -> R,
+        R: BodyResult,
+    {
+        self.handle(output, FailureFilter::Any, body)
+    }
+}
+/// User task assignment, matching `assignUserTask` in the other SDKs.
+impl ThreadBuilder {
+    /// Assign a user task to one user.
+    pub fn assign_user_task_to_user(
+        &mut self,
+        name: impl Into<String>,
+        user: impl Into<Expression>,
+    ) -> UserTaskOutput {
+        self.user_task(name, Some(user.into()), None, None)
+    }
+    /// Assign a user task to a group; any member can claim it.
+    pub fn assign_user_task_to_group(
+        &mut self,
+        name: impl Into<String>,
+        group: impl Into<Expression>,
+    ) -> UserTaskOutput {
+        self.user_task(name, None, Some(group.into()), None)
+    }
+    /// Assign a user task to a user within a group.
+    pub fn assign_user_task(
+        &mut self,
+        name: impl Into<String>,
+        user: impl Into<Expression>,
+        group: impl Into<Expression>,
+    ) -> UserTaskOutput {
+        self.user_task(name, Some(user.into()), Some(group.into()), None)
+    }
+}
+
+/// Edits to a node that is already in the thread, made through a typed output and
+/// applied when the thread is compiled (or before `node_mut`).
+#[derive(Debug)]
+enum NodeEdit {
+    Retries(i32),
+    Timeout(i32),
+    Backoff(ExponentialBackoffRetryPolicy),
+    EventTimeout(VariableAssignment),
+    Correlation(VariableAssignment, bool),
+    Notes(VariableAssignment),
+    CancellationException(VariableAssignment),
+}
+type PendingEdits = Arc<Mutex<Vec<(String, NodeEdit)>>>;
+impl ThreadBuilder {
+    fn typed_output<T: From<(NodeOutput, PendingEdits)>>(&self, output: NodeOutput) -> T {
+        T::from((output, self.edits.clone()))
+    }
+    fn apply_edits(&mut self) {
+        let edits = std::mem::take(&mut *self.edits.lock().unwrap());
+        for (name, edit) in edits {
+            let node = self
+                .spec
+                .nodes
+                .get_mut(&name)
+                .and_then(|node| node.node.as_mut());
+            let applied = match (node, edit) {
+                (Some(node::Node::Task(task)), NodeEdit::Retries(retries)) => {
+                    task.retries = retries;
+                    true
+                }
+                (Some(node::Node::Task(task)), NodeEdit::Timeout(seconds)) => {
+                    task.timeout_seconds = seconds;
+                    true
+                }
+                (Some(node::Node::Task(task)), NodeEdit::Backoff(policy)) => {
+                    task.exponential_backoff = Some(policy);
+                    true
+                }
+                (Some(node::Node::ExternalEvent(event)), NodeEdit::EventTimeout(seconds)) => {
+                    event.timeout_seconds = Some(seconds);
+                    true
+                }
+                (Some(node::Node::ExternalEvent(event)), NodeEdit::Correlation(key, masked)) => {
+                    event.correlation_key = Some(key);
+                    event.mask_correlation_key = masked;
+                    true
+                }
+                (Some(node::Node::UserTask(task)), NodeEdit::Notes(notes)) => {
+                    task.notes = Some(notes);
+                    true
+                }
+                (Some(node::Node::UserTask(task)), NodeEdit::CancellationException(name)) => {
+                    task.on_cancellation_exception_name = Some(name);
+                    true
+                }
+                _ => false,
+            };
+            if !applied {
+                self.error(WorkflowError::UnknownNode(name));
+            }
+        }
+    }
+}
+/// Typed node outputs whose options can be chained after the node is added, like the
+/// other SDKs. Each one can be used wherever a `NodeOutput` is expected.
+macro_rules! typed_output {
+    ($($(#[$doc:meta])* $output:ident),*) => {$(
+        $(#[$doc])*
+        #[derive(Clone)]
+        pub struct $output {
+            output: NodeOutput,
+            edits: PendingEdits,
+        }
+        impl $output {
+            fn edit(&self, edit: NodeEdit) -> Self {
+                self.edits
+                    .lock()
+                    .unwrap()
+                    .push((self.output.name.clone(), edit));
+                self.clone()
+            }
+        }
+        impl From<(NodeOutput, PendingEdits)> for $output {
+            fn from((output, edits): (NodeOutput, PendingEdits)) -> Self {
+                Self { output, edits }
+            }
+        }
+        impl std::ops::Deref for $output {
+            type Target = NodeOutput;
+            fn deref(&self) -> &NodeOutput {
+                &self.output
+            }
+        }
+        impl std::fmt::Debug for $output {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.output.fmt(formatter)
+            }
+        }
+        impl From<$output> for NodeOutput {
+            fn from(value: $output) -> Self {
+                value.output
+            }
+        }
+        impl From<&$output> for Expression {
+            fn from(value: &$output) -> Self {
+                value.expression()
+            }
+        }
+    )*};
+}
+typed_output!(
+    /// Returned by `execute`; chain `with_retries`, `timeout`, or `with_exponential_backoff`.
+    TaskOutput,
+    /// Returned by `wait_for_event`; chain `timeout` or `with_correlation_id`.
+    EventOutput,
+    /// Returned by user task assignment; chain `with_notes` or `with_on_cancellation_exception`.
+    UserTaskOutput
+);
+impl TaskOutput {
+    pub fn with_retries(&self, retries: i32) -> Self {
+        self.edit(NodeEdit::Retries(retries))
+    }
+    pub fn timeout(&self, seconds: i32) -> Self {
+        self.edit(NodeEdit::Timeout(seconds))
+    }
+    pub fn with_exponential_backoff(&self, policy: ExponentialBackoffRetryPolicy) -> Self {
+        self.edit(NodeEdit::Backoff(policy))
+    }
+}
+impl EventOutput {
+    pub fn timeout(&self, seconds: impl Into<Expression>) -> Self {
+        self.edit(NodeEdit::EventTimeout(seconds.into().0))
+    }
+    /// Correlate the event by a business key instead of the workflow run ID.
+    pub fn with_correlation_id(&self, key: impl Into<Expression>) -> Self {
+        self.edit(NodeEdit::Correlation(key.into().0, false))
+    }
+    /// Like `with_correlation_id`, with the key masked in the dashboard and API.
+    pub fn with_masked_correlation_id(&self, key: impl Into<Expression>) -> Self {
+        self.edit(NodeEdit::Correlation(key.into().0, true))
+    }
+}
+impl UserTaskOutput {
+    pub fn with_notes(&self, notes: impl Into<Expression>) -> Self {
+        self.edit(NodeEdit::Notes(notes.into().0))
+    }
+    pub fn with_on_cancellation_exception(&self, name: impl Into<Expression>) -> Self {
+        self.edit(NodeEdit::CancellationException(name.into().0))
+    }
+}
+impl From<&str> for EventOptions {
+    fn from(name: &str) -> Self {
+        Self::new(name)
+    }
+}
+impl From<String> for EventOptions {
+    fn from(name: String) -> Self {
+        Self::new(name)
     }
 }

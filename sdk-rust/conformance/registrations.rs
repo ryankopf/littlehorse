@@ -60,7 +60,7 @@ pub fn answer(case: &str, feature: bool) -> Result<serde_json::Value, client::Cl
                         handler.execute("cancel", []);
                         Ok(())
                     },
-                )?;
+                );
                 if feature {
                     registrations
                         .external_events

@@ -1,28 +1,21 @@
 //! Recommends a donut below 10 donuts and a salad otherwise, using a workflow if/else.
 use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-conditionals", |thread| {
-        let donuts = thread.declare_int("number-of-donuts").with_default(3);
-        let message = thread.declare_str("recommendation");
-        thread.if_else(
-            donuts.expression().less_than(10),
-            |thread| {
-                thread.assign(&message, "Have another donut!".into());
-                Ok(())
-            },
-            |thread| {
-                thread.assign(&message, "Have a salad!".into());
-                Ok(())
-            },
-        )?;
-        let output = thread.execute("rust-conditionals-recommend", [message.expression()]);
-        thread.return_value(output.expression());
-        Ok(())
+    Workflow::define("rust-conditionals", |wf| {
+        let donuts = wf.declare_int("number-of-donuts").with_default(3);
+        let message = wf.declare_str("recommendation");
+        wf.do_if(donuts.less_than(10), |_| {
+            message.assign("Have another donut!");
+        })
+        .do_else(|_| {
+            message.assign("Have a salad!");
+        });
+        let output = wf.execute("rust-conditionals-recommend", &message);
+        wf.return_value(&output);
     })
 }
 
@@ -58,12 +51,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-conditionals. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

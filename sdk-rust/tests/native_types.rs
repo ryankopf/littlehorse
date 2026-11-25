@@ -48,7 +48,7 @@ fn native_struct_array_map_and_null_round_trip() {
 fn protobuf_json_is_portable_and_rejects_extra_data() {
     let request = Workflow::define("json-round-trip", |thread| {
         thread.declare(Variable::typed::<Customer>("customer"));
-        thread.return_value("done".into());
+        thread.return_value("done");
         Ok(())
     })
     .unwrap()

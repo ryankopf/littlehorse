@@ -8,15 +8,13 @@ use std::path::PathBuf;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-wait-for-condition", |thread| {
-        let counter = thread.declare_int("counter").with_default(2);
-        thread.interrupt("rust-subtract", "subtract-handler", |handler| {
-            handler.mutate(&counter, VariableMutationType::Subtract, 1.into());
-            Ok(())
-        })?;
-        thread.wait_for_condition(counter.expression().equals(0));
-        thread.return_value(counter.expression());
-        Ok(())
+    Workflow::define("rust-wait-for-condition", |wf| {
+        let counter = wf.declare_int("counter").with_default(2);
+        wf.interrupt("rust-subtract", "subtract-handler", |_| {
+            counter.mutate(VariableMutationType::Subtract, 1);
+        });
+        wf.wait_for_condition(counter.equals(0));
+        wf.return_value(&counter);
     })
 }
 

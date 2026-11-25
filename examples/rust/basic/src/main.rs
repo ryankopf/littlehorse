@@ -3,16 +3,14 @@
 //! 2. Pass that variable into the "rust-basic-greet" task and return its output.
 use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-basic", |thread| {
-        let name = thread.declare_str("name").with_default("world");
-        let greeting = thread.execute("rust-basic-greet", [name.expression()]);
-        thread.return_value(greeting.expression());
-        Ok(())
+    Workflow::define("rust-basic", |wf| {
+        let name = wf.declare_str("name").with_default("world");
+        let greeting = wf.execute("rust-basic-greet", &name);
+        wf.return_value(&greeting);
     })
 }
 
@@ -47,12 +45,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-basic. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

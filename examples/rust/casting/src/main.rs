@@ -1,23 +1,18 @@
 //! Casts a string input to a double, then casts the double task output to an integer.
 use littlehorse::{ClientConfig, LittleHorseValue, Workflow, worker::Worker};
 use std::path::PathBuf;
-use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-casting", |thread| {
-        let text = thread.declare_str("string-number").with_default("3.14");
-        let discounted = thread.execute(
-            "rust-casting-discount",
-            [text.expression().cast(f64::type_definition())],
-        );
-        let doubled = thread.execute(
+    Workflow::define("rust-casting", |wf| {
+        let text = wf.declare_str("string-number").with_default("3.14");
+        let discounted = wf.execute("rust-casting-discount", [text.cast(f64::type_definition())]);
+        let doubled = wf.execute(
             "rust-casting-double",
-            [discounted.expression().cast(i64::type_definition())],
+            [discounted.cast(i64::type_definition())],
         );
-        thread.return_value(doubled.expression());
-        Ok(())
+        wf.return_value(&doubled);
     })
 }
 
@@ -59,19 +54,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-casting. Press Ctrl-C to stop the workers.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    let mut running = JoinSet::new();
-    for worker in [discount, double] {
-        let (config, stop) = (config.clone(), stop.clone());
-        running.spawn(async move { worker.run_cluster(config, stop).await });
-    }
-    while let Some(result) = running.join_next().await {
-        result??;
-    }
+    littlehorse::worker::start(config, [discount, double]).await?;
     Ok(())
 }

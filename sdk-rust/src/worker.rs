@@ -638,3 +638,39 @@ impl Drop for AbortWorkers {
         }
     }
 }
+
+/// Run workers until Ctrl-C, then stop polling and drain accepted work, like `start`
+/// in the other SDKs. If a worker stops with an error, the others are stopped and
+/// drained too, and the first error is returned.
+pub async fn start(
+    config: crate::ClientConfig,
+    workers: impl IntoIterator<Item = Worker>,
+) -> Result<(), WorkerError> {
+    let (shutdown, stop) = watch::channel(false);
+    let mut running = JoinSet::new();
+    for worker in workers {
+        let (config, stop) = (config.clone(), stop.clone());
+        running.spawn(async move { worker.run_cluster(config, stop).await });
+    }
+    let ctrl_c = tokio::signal::ctrl_c();
+    tokio::pin!(ctrl_c);
+    let mut interrupted = false;
+    let mut result = Ok(());
+    loop {
+        tokio::select! {
+            _ = &mut ctrl_c, if !interrupted => {
+                interrupted = true;
+                shutdown.send_replace(true);
+            }
+            next = running.join_next() => {
+                let Some(outcome) = next else { return result };
+                if let Err(error) = outcome.map_err(WorkerError::from).and_then(|worker| worker) {
+                    shutdown.send_replace(true);
+                    if result.is_ok() {
+                        result = Err(error);
+                    }
+                }
+            }
+        }
+    }
+}

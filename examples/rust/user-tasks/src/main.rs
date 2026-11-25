@@ -5,17 +5,13 @@ use std::path::PathBuf;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-user-tasks", |thread| {
-        let answer = thread.user_task(
-            "rust-review-request",
-            Some("alice".into()),
-            None,
-            Some("Approve this request?".into()),
-        );
-        let approved = thread.declare_bool("approved");
-        thread.assign(&approved, answer.expression().json_path("$.approved"));
-        thread.return_value(approved.expression());
-        Ok(())
+    Workflow::define("rust-user-tasks", |wf| {
+        let answer = wf
+            .assign_user_task_to_user("rust-review-request", "alice")
+            .with_notes("Approve this request?");
+        let approved = wf.declare_bool("approved");
+        approved.assign(answer.json_path("$.approved"));
+        wf.return_value(&approved);
     })
 }
 

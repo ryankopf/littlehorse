@@ -25,7 +25,10 @@ pub use types::{LittleHorseValue, StructSchema};
 pub mod auth;
 
 pub mod dsl;
-pub use dsl::{EventOptions, NodeOutput, TaskOptions, ThreadBuilder, Variable};
+pub use dsl::{
+    EventOptions, EventOutput, IfStatement, NodeOutput, TaskOptions, TaskOutput, ThreadBuilder,
+    UserTaskOutput, Variable,
+};
 
 pub mod ids;
 

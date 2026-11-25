@@ -1,21 +1,18 @@
 //! Waits for an external event addressed to a specific workflow run, then greets its content.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Workflow,
+    ClientConfig, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType},
     worker::Worker,
 };
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-external-event", |thread| {
-        let name =
-            thread.wait_for_event(EventOptions::new("rust-name-received").timeout(60.into()));
-        let result = thread.execute("rust-event-greet", [name.expression()]);
-        thread.return_value(result.expression());
-        Ok(())
+    Workflow::define("rust-external-event", |wf| {
+        let name = wf.wait_for_event("rust-name-received").timeout(60);
+        let result = wf.execute("rust-event-greet", &name);
+        wf.return_value(&result);
     })
 }
 
@@ -56,12 +53,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-external-event. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

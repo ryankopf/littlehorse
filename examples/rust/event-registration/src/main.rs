@@ -1,7 +1,7 @@
 //! Registers two inbound event types and an outbound workflow event, then a workflow
 //! that waits for both events and emits a summary.
 use littlehorse::{
-    ClientConfig, EventOptions, Expression, LittleHorseValue, Workflow,
+    ClientConfig, Expression, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, PutWorkflowEventDefRequest, ReturnType},
 };
 use std::path::PathBuf;
@@ -9,16 +9,12 @@ use std::path::PathBuf;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-event-registration", |thread| {
-        let name = thread.wait_for_event(EventOptions::new("rust-summary-name").timeout(60.into()));
-        let age = thread.wait_for_event(EventOptions::new("rust-summary-age").timeout(60.into()));
-        let summary = Expression::format(
-            "Summary: {0}, age {1}".into(),
-            [name.expression(), age.expression()],
-        );
-        thread.throw_event("rust-summary-ready", summary.clone());
-        thread.return_value(summary);
-        Ok(())
+    Workflow::define("rust-event-registration", |wf| {
+        let name = wf.wait_for_event("rust-summary-name").timeout(60);
+        let age = wf.wait_for_event("rust-summary-age").timeout(60);
+        let summary = Expression::format("Summary: {0}, age {1}", (&name, &age));
+        wf.throw_event("rust-summary-ready", summary.clone());
+        wf.return_value(summary);
     })
 }
 

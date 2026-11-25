@@ -25,7 +25,7 @@ pub fn build(seed: u32, operations: u32) -> Result<Workflow, WorkflowError> {
                     thread.execute(format!("task-{}", random.next(5)), []);
                 }
                 4 => {
-                    thread.sleep(i64::from(1 + random.next(60)).into());
+                    thread.sleep(i64::from(1 + random.next(60)));
                 }
                 5 => {
                     thread.wait_for_event(EventOptions::new(format!("evt-{}", random.next(5))));
@@ -36,7 +36,7 @@ pub fn build(seed: u32, operations: u32) -> Result<Workflow, WorkflowError> {
                     thread.mutate(
                         variable,
                         VariableMutationType::Add,
-                        i64::from(random.next(10)).into(),
+                        i64::from(random.next(10)),
                     );
                 }
                 _ if integers.is_empty() => {
@@ -49,7 +49,7 @@ pub fn build(seed: u32, operations: u32) -> Result<Workflow, WorkflowError> {
                     thread.do_if(variable.expression().greater_than(rhs), |thread| {
                         thread.execute(task, []);
                         Ok(())
-                    })?;
+                    });
                 }
             }
         }

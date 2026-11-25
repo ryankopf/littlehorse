@@ -1,26 +1,23 @@
 //! Handles an event in an interrupt thread while the main thread is waiting.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Workflow,
+    ClientConfig, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType, VariableMutationType},
     worker::Worker,
 };
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-interrupt-handler", |thread| {
-        let count = thread.declare_int("interrupt-count").with_default(0);
-        thread.interrupt("rust-interrupt", "on-interrupt", |handler| {
-            handler.execute("rust-interrupt-notify", ["Interrupted!".into()]);
-            handler.mutate(&count, VariableMutationType::Add, 1.into());
-            Ok(())
-        })?;
-        thread.wait_for_condition(count.expression().greater_than(0));
-        thread.wait_for_event(EventOptions::new("rust-interrupt-finish").timeout(60.into()));
-        thread.return_value(count.expression());
-        Ok(())
+    Workflow::define("rust-interrupt-handler", |wf| {
+        let count = wf.declare_int("interrupt-count").with_default(0);
+        wf.interrupt("rust-interrupt", "on-interrupt", |handler| {
+            handler.execute("rust-interrupt-notify", "Interrupted!");
+            count.mutate(VariableMutationType::Add, 1);
+        });
+        wf.wait_for_condition(count.greater_than(0));
+        wf.wait_for_event("rust-interrupt-finish").timeout(60);
+        wf.return_value(&count);
     })
 }
 
@@ -67,12 +64,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-interrupt-handler. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

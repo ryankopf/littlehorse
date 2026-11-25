@@ -1,33 +1,30 @@
 //! Registers a separate child WfSpec, invokes it from a parent, and returns its result.
 use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::{collections::HashMap, path::PathBuf};
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn child_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-greeting-child-workflow", |thread| {
-        let name = thread.declare_str("name").required();
-        let output = thread.execute("rust-child-workflow-greet", [name.expression()]);
-        thread.return_value(output.expression());
-        Ok(())
+    Workflow::define("rust-greeting-child-workflow", |wf| {
+        let name = wf.declare_str("name").required();
+        let output = wf.execute("rust-child-workflow-greet", &name);
+        wf.return_value(&output);
     })
 }
 
 fn parent_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-run-child-workflow", |thread| {
-        let child = thread.run_workflow(
+    Workflow::define("rust-run-child-workflow", |wf| {
+        let child = wf.run_workflow(
             "rust-greeting-child-workflow",
             0,
             HashMap::from([("name".into(), "Ada".into())]),
             None,
         );
-        let output = thread.wait_for_child(&child);
+        let output = wf.wait_for_child(&child);
         // An explicit result type also works with v1.3.1's output inference.
-        let greeting = thread.declare_str("greeting");
-        thread.assign(&greeting, output.expression());
-        thread.return_value(greeting.expression());
-        Ok(())
+        let greeting = wf.declare_str("greeting");
+        greeting.assign(&output);
+        wf.return_value(&greeting);
     })
 }
 
@@ -61,12 +58,6 @@ async fn main() -> Result<(), Error> {
     parent_workflow()?.register(&mut client).await?;
     println!("Registered rust-run-child-workflow. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

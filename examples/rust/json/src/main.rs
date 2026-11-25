@@ -1,28 +1,26 @@
 //! Extracts JSON paths from a JSON object variable and passes them to two tasks.
 use littlehorse::{ClientConfig, Expression, Workflow, to_value, worker::Worker};
 use std::path::PathBuf;
-use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, Error> {
     let person =
         to_value(&serde_json::json!({"name":"Ada","car":{"brand":"Toyota","model":"Camry"}}))?;
-    Ok(Workflow::define("rust-json", |thread| {
-        let person = thread.declare_json_obj("person").default_value(person);
-        thread.execute("rust-json-greet", [person.expression().json_path("$.name")]);
-        let car = thread.execute(
+    Ok(Workflow::define("rust-json", |wf| {
+        let person = wf.declare_json_obj("person").default_value(person);
+        wf.execute("rust-json-greet", [person.json_path("$.name")]);
+        let car = wf.execute(
             "rust-json-car",
             [Expression::format(
-                "You drive a {0} {1}.".into(),
+                "You drive a {0} {1}.",
                 [
-                    person.expression().json_path("$.car.brand"),
-                    person.expression().json_path("$.car.model"),
+                    person.json_path("$.car.brand"),
+                    person.json_path("$.car.model"),
                 ],
             )],
         );
-        thread.return_value(car.expression());
-        Ok(())
+        wf.return_value(&car);
     })?)
 }
 
@@ -65,19 +63,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-json. Press Ctrl-C to stop the workers.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    let mut running = JoinSet::new();
-    for worker in [greet, car] {
-        let (config, stop) = (config.clone(), stop.clone());
-        running.spawn(async move { worker.run_cluster(config, stop).await });
-    }
-    while let Some(result) = running.join_next().await {
-        result??;
-    }
+    littlehorse::worker::start(config, [greet, car]).await?;
     Ok(())
 }

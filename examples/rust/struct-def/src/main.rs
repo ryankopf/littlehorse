@@ -2,7 +2,6 @@
 //! to a second task.
 use littlehorse::{ClientConfig, LittleHorseValue, Workflow, worker::Worker};
 use std::path::PathBuf;
-use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -29,18 +28,17 @@ struct ParkingTicket {
 }
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-struct-def", |thread| {
-        let ticket = thread
+    Workflow::define("rust-struct-def", |wf| {
+        let ticket = wf
             .declare_struct::<ParkingTicket>("ticket")
             .with_default(ParkingTicket {
                 make: "Toyota".into(),
                 model: "Camry".into(),
                 license_plate: "ABC-123".into(),
             });
-        let owner = thread.execute("rust-ticket-owner", [ticket.expression()]);
-        let result = thread.execute("rust-mail-ticket", [owner.expression()]);
-        thread.return_value(result.expression());
-        Ok(())
+        let owner = wf.execute("rust-ticket-owner", &ticket);
+        let result = wf.execute("rust-mail-ticket", &owner);
+        wf.return_value(&result);
     })
 }
 
@@ -92,19 +90,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-struct-def. Press Ctrl-C to stop the workers.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    let mut running = JoinSet::new();
-    for worker in [owner, mail] {
-        let (config, stop) = (config.clone(), stop.clone());
-        running.spawn(async move { worker.run_cluster(config, stop).await });
-    }
-    while let Some(result) = running.join_next().await {
-        result??;
-    }
+    littlehorse::worker::start(config, [owner, mail]).await?;
     Ok(())
 }

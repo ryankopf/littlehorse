@@ -155,15 +155,13 @@ fn java_task_and_event_options(cases: &mut std::collections::BTreeMap<String, Pu
                         ));
                     }
                     "sleep-seconds" => {
-                        thread.sleep(30.into());
+                        thread.sleep(30);
                     }
                     "wait-for-event" => {
                         thread.wait_for_event(EventOptions::new("payment-received"));
                     }
                     "external-event-timeout" => {
-                        thread.wait_for_event(
-                            EventOptions::new("payment-received").timeout(3600.into()),
-                        );
+                        thread.wait_for_event(EventOptions::new("payment-received").timeout(3600));
                     }
                     _ => {
                         let id = thread.declare_str("order-id");
@@ -215,7 +213,7 @@ fn java_arithmetic_and_mutations(cases: &mut std::collections::BTreeMap<String, 
         Workflow::define("probe-var-assign", |thread| {
             let count = thread.declare_int("count");
             thread.execute("noop", []);
-            thread.assign(&count, 5.into());
+            thread.assign(&count, 5);
             Ok(())
         })
         .unwrap(),
@@ -226,7 +224,7 @@ fn java_arithmetic_and_mutations(cases: &mut std::collections::BTreeMap<String, 
         Workflow::define("probe-mutate", |thread| {
             let count = thread.declare_int("count");
             thread.execute("noop", []);
-            thread.mutate(&count, VariableMutationType::Add, 5.into());
+            thread.mutate(&count, VariableMutationType::Add, 5);
             Ok(())
         })
         .unwrap(),
@@ -275,17 +273,15 @@ fn java_control_flow(cases: &mut std::collections::BTreeMap<String, PutWfSpecReq
         "do-if-else",
         Workflow::define("probe-do-if-else", |thread| {
             let value = thread.declare_int("a");
-            thread.if_else(
-                value.expression().greater_than(5),
-                |thread| {
+            thread
+                .do_if(value.expression().greater_than(5), |thread| {
                     thread.execute("yes", []);
                     Ok(())
-                },
-                |thread| {
+                })
+                .do_else(|thread| {
                     thread.execute("no", []);
                     Ok(())
-                },
-            )
+                })
         })
         .unwrap(),
     );
@@ -316,7 +312,7 @@ fn java_control_flow(cases: &mut std::collections::BTreeMap<String, PutWfSpecReq
         "wt-complete",
         Workflow::define("probe-wt-complete", |thread| {
             thread.execute("noop", []);
-            thread.return_value("done".into());
+            thread.return_value("done");
             Ok(())
         })
         .unwrap(),
@@ -332,10 +328,7 @@ fn java_cast_format_and_nested_paths(
             let name = thread.declare_str("name");
             let label = thread.declare_str("label");
             thread.execute("noop", []);
-            thread.assign(
-                &label,
-                Expression::format("Hello {0}".into(), [name.expression()]),
-            );
+            thread.assign(&label, Expression::format("Hello {0}", [name.expression()]));
             Ok(())
         })
         .unwrap(),
@@ -554,7 +547,7 @@ fn java_conditional_chains_and_waits(
             thread.do_if(value.expression().greater_than(5), |thread| {
                 thread.execute("branch", []);
                 Ok(())
-            })
+            });
         })
         .unwrap(),
     );
@@ -564,20 +557,20 @@ fn java_conditional_chains_and_waits(
             case,
             Workflow::define(format!("probe-{case}"), |thread| {
                 let value = thread.declare_int("a");
-                let branch = thread.if_branch(value.expression().greater_than(10), |thread| {
+                let branch = thread.do_if(value.expression().greater_than(10), |thread| {
                     thread.execute("big", []);
                     Ok(())
-                })?;
+                });
                 if case == "do-else" {
-                    thread.otherwise(&branch, |thread| {
+                    branch.do_else(|thread| {
                         thread.execute("small", []);
                         Ok(())
-                    })?;
+                    });
                 } else {
-                    thread.else_if(&branch, value.expression().greater_than(5), |thread| {
+                    branch.do_else_if(value.expression().greater_than(5), |thread| {
                         thread.execute("medium", []);
                         Ok(())
-                    })?;
+                    });
                 }
                 Ok(())
             })
@@ -644,11 +637,11 @@ fn java_parallel_threads_and_children(
                     let first = thread.spawn("child-a", HashMap::new(), |thread| {
                         thread.execute("child-a-task", []);
                         Ok(())
-                    })?;
+                    });
                     let second = thread.spawn("child-b", HashMap::new(), |thread| {
                         thread.execute("child-b-task", []);
                         Ok(())
-                    })?;
+                    });
                     thread.wait_for_threads(&[first, second], WaitForThreadsStrategy::WaitForAll);
                 } else {
                     let child = thread.spawn(
@@ -660,7 +653,7 @@ fn java_parallel_threads_and_children(
                             thread.execute("child-task", []);
                             Ok(())
                         },
-                    )?;
+                    );
                     match case {
                         "spawn-thread-input-vars" => {}
                         "spawned-thread-number" => {
@@ -691,7 +684,7 @@ fn java_parallel_threads_and_children(
             thread.for_each("processor", items.expression(), HashMap::new(), |thread| {
                 thread.execute("process-one", []);
                 Ok(())
-            })?;
+            });
             Ok(())
         })
         .unwrap(),
@@ -790,7 +783,7 @@ fn java_interrupts_and_failure_handlers(
                 let child = thread.spawn("child", HashMap::new(), |thread| {
                     thread.execute("child-task", []);
                     Ok(())
-                })?;
+                });
                 let wait = thread.wait_for_threads(&[child], WaitForThreadsStrategy::WaitForAll);
                 thread.handle_child_failure(&wait, filter, |thread| {
                     thread.execute(cleanup, []);
@@ -860,10 +853,10 @@ fn java_user_task_actions(cases: &mut std::collections::BTreeMap<String, PutWfSp
                     _ => None,
                 };
                 if let Some(action) = action {
-                    thread.user_task_action(&output, action)?;
+                    thread.user_task_action(&output, action);
                 }
                 if case == "user-task-on-cancellation-exception" {
-                    thread.user_task_cancellation_exception(&output, "cancelled".into())?;
+                    thread.user_task_cancellation_exception(&output, "cancelled".into());
                 }
                 Ok(())
             })

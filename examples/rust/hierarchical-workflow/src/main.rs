@@ -1,35 +1,32 @@
 //! A parent workflow exposes a public variable; a separately started child workflow
 //! inherits and reads it.
 use littlehorse::{
-    ClientConfig, EventOptions, LittleHorseValue, Workflow,
+    ClientConfig, LittleHorseValue, Workflow,
     proto::{PutExternalEventDefRequest, ReturnType, WfRunVariableAccessLevel},
     worker::Worker,
 };
 use std::path::PathBuf;
-use tokio::sync::watch;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn parent_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-hierarchical-workflow", |thread| {
-        let name = thread
+    Workflow::define("rust-hierarchical-workflow", |wf| {
+        let name = wf
             .declare_str("input-name")
             .with_default("Ada")
             .access(WfRunVariableAccessLevel::PublicVar);
-        thread.wait_for_event(EventOptions::new("rust-hierarchy-finished").timeout(60.into()));
-        thread.return_value(name.expression());
-        Ok(())
+        wf.wait_for_event("rust-hierarchy-finished").timeout(60);
+        wf.return_value(&name);
     })
 }
 
 fn child_workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Ok(Workflow::define("rust-hierarchical-child", |thread| {
-        let name = thread
+    Ok(Workflow::define("rust-hierarchical-child", |wf| {
+        let name = wf
             .declare_str("input-name")
             .access(WfRunVariableAccessLevel::InheritedVar);
-        let output = thread.execute("rust-hierarchy-greet", [name.expression()]);
-        thread.return_value(output.expression());
-        Ok(())
+        let output = wf.execute("rust-hierarchy-greet", &name);
+        wf.return_value(&output);
     })?
     .parent("rust-hierarchical-workflow", 0))
 }
@@ -73,12 +70,6 @@ async fn main() -> Result<(), Error> {
     child_workflow()?.register(&mut client).await?;
     println!("Registered rust-hierarchical-workflow. Press Ctrl-C to stop the worker.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    worker.run_cluster(config, stop).await?;
+    littlehorse::worker::start(config, [worker]).await?;
     Ok(())
 }

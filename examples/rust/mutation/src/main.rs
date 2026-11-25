@@ -1,18 +1,16 @@
 //! Assigns a task result back to a workflow variable and passes it to another task.
 use littlehorse::{ClientConfig, Workflow, worker::Worker};
 use std::path::PathBuf;
-use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
-    Workflow::define("rust-mutation", |thread| {
-        let name = thread.declare_str("name").with_default("Peter");
-        let bitten = thread.execute("rust-spider-bite", [name.expression()]);
-        thread.assign(&name, bitten.expression());
-        let news = thread.execute("rust-daily-bugle", [name.expression()]);
-        thread.return_value(news.expression());
-        Ok(())
+    Workflow::define("rust-mutation", |wf| {
+        let name = wf.declare_str("name").with_default("Peter");
+        let bitten = wf.execute("rust-spider-bite", &name);
+        name.assign(&bitten);
+        let news = wf.execute("rust-daily-bugle", &name);
+        wf.return_value(&news);
     })
 }
 
@@ -59,19 +57,6 @@ async fn main() -> Result<(), Error> {
     workflow()?.register(&mut client).await?;
     println!("Registered rust-mutation. Press Ctrl-C to stop the workers.");
 
-    // Ctrl-C stops polling and drains accepted work.
-    let (shutdown, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        shutdown.send_replace(true);
-    });
-    let mut running = JoinSet::new();
-    for worker in [spider_bite, daily_bugle] {
-        let (config, stop) = (config.clone(), stop.clone());
-        running.spawn(async move { worker.run_cluster(config, stop).await });
-    }
-    while let Some(result) = running.join_next().await {
-        result??;
-    }
+    littlehorse::worker::start(config, [spider_bite, daily_bugle]).await?;
     Ok(())
 }

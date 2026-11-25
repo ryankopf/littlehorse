@@ -1,11 +1,15 @@
-use example_support::{Action, Case, Demo, Error};
+//! Registers two inbound event types and an outbound workflow event, then a workflow
+//! that waits for both events and emits a summary.
 use littlehorse::{
-    EventOptions, Expression, LittleHorseValue, Workflow,
-    proto::{PutWorkflowEventDefRequest, ReturnType},
+    ClientConfig, EventOptions, Expression, LittleHorseValue, Workflow,
+    proto::{PutExternalEventDefRequest, PutWorkflowEventDefRequest, ReturnType},
 };
-#[tokio::main]
-async fn main() -> Result<(), Error> {
-    let workflow = Workflow::define("rust-event-registration", |thread| {
+use std::path::PathBuf;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
+    Workflow::define("rust-event-registration", |thread| {
         let name = thread.wait_for_event(EventOptions::new("rust-summary-name").timeout(60.into()));
         let age = thread.wait_for_event(EventOptions::new("rust-summary-age").timeout(60.into()));
         let summary = Expression::format(
@@ -15,26 +19,48 @@ async fn main() -> Result<(), Error> {
         thread.throw_event("rust-summary-ready", summary.clone());
         thread.return_value(summary);
         Ok(())
-    })?;
-    let mut demo = Demo::new(workflow)
-        .event::<String>("rust-summary-name", false)
-        .event::<i64>("rust-summary-age", false);
-    demo.metadata
-        .workflow_events
-        .push(PutWorkflowEventDefRequest {
+    })
+}
+
+fn config() -> Result<ClientConfig, Error> {
+    let path = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".config/littlehorse.config"));
+    match path.filter(|path| path.is_file()) {
+        Some(path) => ClientConfig::from_file(path),
+        None => ClientConfig::from_env(),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let mut client = config()?.connect().await?;
+
+    for (name, content_type) in [
+        ("rust-summary-name", String::type_definition()),
+        ("rust-summary-age", i64::type_definition()),
+    ] {
+        client
+            .put_external_event_def(PutExternalEventDefRequest {
+                name: name.into(),
+                content_type: Some(ReturnType {
+                    return_type: Some(content_type),
+                }),
+                ..Default::default()
+            })
+            .await?;
+    }
+    client
+        .put_workflow_event_def(PutWorkflowEventDefRequest {
             name: "rust-summary-ready".into(),
             content_type: Some(ReturnType {
                 return_type: Some(String::type_definition()),
             }),
-        });
-    demo.case(
-        Case::new("Summary: Ada, age 37".to_string())
-            .action(Action::Event(
-                "rust-summary-name",
-                "Ada".to_string().to_lh()?,
-            ))
-            .action(Action::Event("rust-summary-age", 37_i64.to_lh()?)),
-    )
-    .run()
-    .await
+        })
+        .await?;
+    workflow()?.register(&mut client).await?;
+    println!(
+        "Registered rust-event-registration. It has no task workers, so nothing else needs to run."
+    );
+    Ok(())
 }

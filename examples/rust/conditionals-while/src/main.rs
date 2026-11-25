@@ -1,10 +1,14 @@
-use example_support::{Case, Demo, Error};
+//! Eats donuts in a workflow loop until the counter reaches zero.
 use littlehorse::{
-    LittleHorseValue, Variable, Workflow, proto::VariableMutationType, worker::Worker,
+    ClientConfig, LittleHorseValue, Variable, Workflow, proto::VariableMutationType, worker::Worker,
 };
-#[tokio::main]
-async fn main() -> Result<(), Error> {
-    let workflow = Workflow::define("rust-conditionals-while", |thread| {
+use std::path::PathBuf;
+use tokio::sync::watch;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
+    Workflow::define("rust-conditionals-while", |thread| {
         let donuts = thread.declare(
             Variable::typed::<i64>("number-of-donuts").default_value(3_i64.to_lh().unwrap()),
         );
@@ -15,17 +19,44 @@ async fn main() -> Result<(), Error> {
         })?;
         thread.return_value(donuts.expression());
         Ok(())
-    })?;
-    Demo::new(workflow)
-        .worker::<i64, i64>(
-            Worker::typed("rust-eating-donut", |remaining: i64, _| async move {
-                println!("Donuts left: {remaining}");
-                Ok(remaining)
-            }),
-            "remaining",
-        )
-        .case(Case::new(0_i64))
-        .case(Case::new(0_i64).input("number-of-donuts", 0_i64))
-        .run()
-        .await
+    })
+}
+
+fn worker() -> Worker {
+    Worker::typed("rust-eating-donut", |remaining: i64, _| async move {
+        println!("Donuts left: {remaining}");
+        Ok(remaining)
+    })
+}
+
+fn config() -> Result<ClientConfig, Error> {
+    let path = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".config/littlehorse.config"));
+    match path.filter(|path| path.is_file()) {
+        Some(path) => ClientConfig::from_file(path),
+        None => ClientConfig::from_env(),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let config = config()?;
+    let mut client = config.clone().connect().await?;
+
+    let worker = worker();
+    worker
+        .register_typed::<i64, i64>(&mut client, "remaining")
+        .await?;
+    workflow()?.register(&mut client).await?;
+    println!("Registered rust-conditionals-while. Press Ctrl-C to stop the worker.");
+
+    // Ctrl-C stops polling and drains accepted work.
+    let (shutdown, stop) = watch::channel(false);
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.ok();
+        shutdown.send_replace(true);
+    });
+    worker.run_cluster(config, stop).await?;
+    Ok(())
 }

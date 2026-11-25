@@ -27,14 +27,3 @@ The interrupt runs a task and increments the shared count. The main thread waits
 
 Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
 example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/interrupt-handler/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/interrupt-handler/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.

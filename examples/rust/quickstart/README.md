@@ -48,17 +48,8 @@ Press Ctrl-C to drain and stop the workers. Stop the container with
 `docker stop littlehorse`. Avoid running another language's quickstart concurrently:
 they share workflow and task names.
 
-## Configuration and tests
+## Configuration
 
 The example reads `~/.config/littlehorse.config` when present. `LHC_` environment
 variables override file settings; defaults connect to localhost:2023. See the
 [SDK README](../../../sdk-rust/README.md) for connection and authentication settings.
-
-With a running server, this test executes both approval and rejection paths and
-checks which notification task ran:
-
-```sh
-cargo test --manifest-path examples/rust/quickstart/Cargo.toml --locked -- --ignored --nocapture
-```
-
-GitHub CI runs this test against v1.3.1 and the server built from the current source.

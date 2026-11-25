@@ -25,14 +25,3 @@ The child greets Ada; the parent waits for it and returns `Hello from child work
 
 Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
 example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/run-child-workflow/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/run-child-workflow/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.

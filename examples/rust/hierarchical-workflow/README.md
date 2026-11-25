@@ -27,14 +27,3 @@ The child inherits `input-name` and returns `Hello, Ada!`. After the child compl
 
 Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
 example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/hierarchical-workflow/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/hierarchical-workflow/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.

@@ -205,16 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "example-support"
-version = "0.1.0"
-dependencies = [
- "littlehorse",
- "tokio",
- "tonic",
- "uuid",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -679,7 +669,6 @@ dependencies = [
 name = "littlehorse-rust-basic"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -688,7 +677,6 @@ dependencies = [
 name = "littlehorse-rust-casting"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -697,7 +685,6 @@ dependencies = [
 name = "littlehorse-rust-checkpoint-tasks"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -706,7 +693,6 @@ dependencies = [
 name = "littlehorse-rust-child-thread"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -715,7 +701,6 @@ dependencies = [
 name = "littlehorse-rust-conditionals"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -724,7 +709,6 @@ dependencies = [
 name = "littlehorse-rust-conditionals-while"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -733,7 +717,6 @@ dependencies = [
 name = "littlehorse-rust-correlated-event"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -742,7 +725,6 @@ dependencies = [
 name = "littlehorse-rust-error-handling"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -751,7 +733,6 @@ dependencies = [
 name = "littlehorse-rust-event-registration"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -760,7 +741,6 @@ dependencies = [
 name = "littlehorse-rust-external-event"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -769,7 +749,6 @@ dependencies = [
 name = "littlehorse-rust-hierarchical-workflow"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -778,7 +757,6 @@ dependencies = [
 name = "littlehorse-rust-interrupt-handler"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -787,7 +765,6 @@ dependencies = [
 name = "littlehorse-rust-json"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "serde_json",
  "tokio",
@@ -797,7 +774,6 @@ dependencies = [
 name = "littlehorse-rust-mutation"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -806,7 +782,6 @@ dependencies = [
 name = "littlehorse-rust-parallel-approval"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "serde_json",
  "tokio",
@@ -818,15 +793,12 @@ version = "0.1.0"
 dependencies = [
  "littlehorse",
  "tokio",
- "tonic",
- "uuid",
 ]
 
 [[package]]
 name = "littlehorse-rust-retries"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -835,7 +807,6 @@ dependencies = [
 name = "littlehorse-rust-run-child-workflow"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -844,7 +815,6 @@ dependencies = [
 name = "littlehorse-rust-struct-def"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -853,7 +823,6 @@ dependencies = [
 name = "littlehorse-rust-user-tasks"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]
@@ -862,7 +831,6 @@ dependencies = [
 name = "littlehorse-rust-wait-for-condition"
 version = "0.1.0"
 dependencies = [
- "example-support",
  "littlehorse",
  "tokio",
 ]

@@ -6,6 +6,5 @@ rust-version = "1.89"
 publish = false
 
 [dependencies]
-example-support.workspace = true
-littlehorse = { path = "../../../sdk-rust" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+littlehorse.workspace = true
+tokio.workspace = true

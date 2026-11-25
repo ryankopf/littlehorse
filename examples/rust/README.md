@@ -16,9 +16,10 @@ Run commands from the repository root. Examples read
 override it. Defaults connect to localhost:2023. See the
 [SDK configuration reference](../../sdk-rust/README.md#clients-and-authentication).
 
-Each example registers its metadata and workflows, then runs until Ctrl-C.
-Start workflow runs and send callbacks from another terminal. Examples with no
-task workers can be stopped after registration; their workflows run on the server.
+Each example is a standalone program: it registers its metadata and workflows,
+then runs its task workers until Ctrl-C. Examples with no task workers exit after
+registration; their workflows run on the server. Start workflow runs and send
+callbacks from another terminal.
 Metadata names use a Rust prefix to keep these examples separate, except KYC,
 which deliberately shares the cross-language quickstart names.
 
@@ -53,37 +54,13 @@ which deliberately shares the cross-language quickstart names.
 It constructs explicit protobuf nodes and edges, reads only environment settings,
 starts one greeting run automatically, and polls a single endpoint.
 
-## Build and verify
+## Build
 
-All 21 examples belong to one Cargo workspace with one lockfile:
+All 21 examples belong to one Cargo workspace with one lockfile. Like the other
+SDKs' examples, they are compiled and linted in CI but not run; SDK behavior is
+covered by the tests in [sdk-rust](../../sdk-rust/README.md#tests).
 
 ```sh
 cargo fmt --manifest-path examples/rust/Cargo.toml --all -- --check
 cargo clippy --manifest-path examples/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
-python examples/rust/check.py
-# Requires a running server; creates metadata and workflow runs:
-python examples/rust/check.py --smoke
-# Run selected examples:
-python examples/rust/check.py --smoke conditionals user-tasks
 ```
-
-The runner builds every example. Offline checks compile all 20 non-KYC workflow
-graphs; KYC is compiled and retains its own live approval/rejection test.
-Smoke checks supply inputs, events, and approvals, assert completed workflow
-outputs, then drain workers and exit. Each run is bounded. The checkpoint example
-also asserts that the persisted first operation executes once across the retry.
-
-For an individual non-KYC example, append `-- --check` or `-- --smoke` to its
-`cargo run --manifest-path ...` command. These modes do not require `lhctl`.
-Use the KYC README for its test command. CI runs compilation/lint checks across
-the supported OS/toolchain matrix and smoke checks against both v1.3.1 and
-current-source servers.
-
-## Shared support
-
-[example-support](support/src/lib.rs) is an unpublished helper crate, not an
-additional example or SDK API. It handles configuration, typed metadata
-registration, worker lifecycle, and smoke orchestration. The workflow definitions
-and task handlers remain in each example's `src/main.rs`. It mirrors
-`Worker::register_typed` when collecting schemas; production applications can
-use the SDK's registration and worker methods directly.

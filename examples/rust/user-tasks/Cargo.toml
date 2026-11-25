@@ -7,5 +7,4 @@ publish = false
 
 [dependencies]
 littlehorse.workspace = true
-example-support.workspace = true
 tokio.workspace = true

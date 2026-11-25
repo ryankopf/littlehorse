@@ -22,18 +22,7 @@ lhctl run rust-error-handling kind technical
 lhctl run rust-error-handling kind business
 ```
 
-The workflow completes with `technical error handled` or `business exception handled`. Smoke mode checks both handlers.
+The workflow completes with `technical error handled` or `business exception handled`.
 
 Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
 example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/error-handling/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/error-handling/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "basic", "quickstart", "support",
+    "basic", "quickstart",
     "casting", "checkpoint-tasks", "child-thread", "conditionals", "conditionals-while",
     "correlated-event", "error-handling", "event-registration", "external-event",
     "hierarchical-workflow", "interrupt-handler", "json", "mutation", "parallel-approval",
@@ -10,7 +10,6 @@ members = [
 
 [workspace.dependencies]
 littlehorse = { path = "../../sdk-rust" }
-example-support = { path = "support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
 serde_json = "1"
 

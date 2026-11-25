@@ -1,8 +1,11 @@
-use example_support::{Action, Case, Demo, Error};
-use littlehorse::{Workflow, schema::UserTaskSchema};
-#[tokio::main]
-async fn main() -> Result<(), Error> {
-    let workflow = Workflow::define("rust-user-tasks", |thread| {
+//! Assigns a human approval to alice and returns the submitted boolean.
+use littlehorse::{ClientConfig, Workflow, schema::UserTaskSchema};
+use std::path::PathBuf;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn workflow() -> Result<Workflow, littlehorse::WorkflowError> {
+    Workflow::define("rust-user-tasks", |thread| {
         let answer = thread.user_task(
             "rust-review-request",
             Some("alice".into()),
@@ -13,21 +16,31 @@ async fn main() -> Result<(), Error> {
         thread.assign(&approved, answer.expression().json_path("$.approved"));
         thread.return_value(approved.expression());
         Ok(())
-    })?;
-    let mut demo = Demo::new(workflow);
-    demo.metadata.user_tasks.push(
-        UserTaskSchema::new("rust-review-request")
-            .field(UserTaskSchema::typed_field::<bool>("approved", true)?)
-            .compile()?,
-    );
-    demo.case(Case::new(true).action(Action::Approve {
-        count: 1,
-        approved: true,
-    }))
-    .case(Case::new(false).action(Action::Approve {
-        count: 1,
-        approved: false,
-    }))
-    .run()
-    .await
+    })
+}
+
+fn config() -> Result<ClientConfig, Error> {
+    let path = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".config/littlehorse.config"));
+    match path.filter(|path| path.is_file()) {
+        Some(path) => ClientConfig::from_file(path),
+        None => ClientConfig::from_env(),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let mut client = config()?.connect().await?;
+
+    client
+        .put_user_task_def(
+            UserTaskSchema::new("rust-review-request")
+                .field(UserTaskSchema::typed_field::<bool>("approved", true)?)
+                .compile()?,
+        )
+        .await?;
+    workflow()?.register(&mut client).await?;
+    println!("Registered rust-user-tasks. It has no task workers, so nothing else needs to run.");
+    Ok(())
 }

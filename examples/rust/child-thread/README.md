@@ -25,14 +25,3 @@ The parent waits for the child to set a shared variable. The workflow output is 
 
 Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
 example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/child-thread/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/child-thread/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.

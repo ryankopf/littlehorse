@@ -199,6 +199,3 @@ async fn main() -> Result<(), Error> {
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

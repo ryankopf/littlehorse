@@ -36,7 +36,3 @@ Press Ctrl-C in the worker terminal to drain accepted work and stop.
 The example reads `~/.config/littlehorse.config` when present. `LHC_` environment
 variables override file settings; defaults connect to localhost:2023. See the
 [SDK configuration reference](../../../sdk-rust/README.md#clients-and-authentication).
-
-Use `cargo run --manifest-path examples/rust/basic/Cargo.toml -- --check` to
-compile the workflow offline, or `-- --smoke` to run and assert both the default
-greeting and an explicit Ada input against a live server, then exit.

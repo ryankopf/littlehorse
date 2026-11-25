@@ -1,15 +1,17 @@
-use example_support::{Action, Case, Demo, Error};
+//! Fans out one human approval thread per reviewer, then joins all threads.
 use littlehorse::{
-    LittleHorseValue, Variable, Workflow,
+    ClientConfig, LittleHorseValue, Variable, Workflow,
     proto::{VariableMutationType, VariableType, WaitForThreadsStrategy},
     schema::UserTaskSchema,
     to_value,
 };
-use std::collections::HashMap;
-#[tokio::main]
-async fn main() -> Result<(), Error> {
+use std::{collections::HashMap, path::PathBuf};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn workflow() -> Result<Workflow, Error> {
     let reviewers = to_value(&serde_json::json!(["alice", "bob"]))?;
-    let workflow = Workflow::define("rust-parallel-approval", |thread| {
+    Ok(Workflow::define("rust-parallel-approval", |thread| {
         let reviewers = thread.declare(
             Variable::primitive("reviewers", VariableType::JsonArr).default_value(reviewers),
         );
@@ -41,21 +43,33 @@ async fn main() -> Result<(), Error> {
         thread.wait_for_thread_list(approvals.expression(), WaitForThreadsStrategy::WaitForAll);
         thread.return_value(rejections.expression().equals(0));
         Ok(())
-    })?;
-    let mut demo = Demo::new(workflow);
-    demo.metadata.user_tasks.push(
-        UserTaskSchema::new("rust-parallel-review")
-            .field(UserTaskSchema::typed_field::<bool>("approved", true)?)
-            .compile()?,
+    })?)
+}
+
+fn config() -> Result<ClientConfig, Error> {
+    let path = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".config/littlehorse.config"));
+    match path.filter(|path| path.is_file()) {
+        Some(path) => ClientConfig::from_file(path),
+        None => ClientConfig::from_env(),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let mut client = config()?.connect().await?;
+
+    client
+        .put_user_task_def(
+            UserTaskSchema::new("rust-parallel-review")
+                .field(UserTaskSchema::typed_field::<bool>("approved", true)?)
+                .compile()?,
+        )
+        .await?;
+    workflow()?.register(&mut client).await?;
+    println!(
+        "Registered rust-parallel-approval. It has no task workers, so nothing else needs to run."
     );
-    demo.case(Case::new(true).action(Action::Approve {
-        count: 2,
-        approved: true,
-    }))
-    .case(Case::new(false).action(Action::Approve {
-        count: 2,
-        approved: false,
-    }))
-    .run()
-    .await
+    Ok(())
 }

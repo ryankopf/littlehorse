@@ -15,7 +15,7 @@ lhctl whoami
 cargo run --manifest-path examples/rust/parallel-approval/Cargo.toml
 ```
 
-Keep that terminal open; once registration is printed, use another terminal:
+It registers the metadata and exits; the workflow runs on the server. Then:
 
 ```sh
 lhctl run rust-parallel-approval
@@ -29,21 +29,8 @@ lhctl execute userTaskRun <workflow-id> <user-task-guid>
 ```
 
 Enter the assigned user ID (`alice` or `bob`), then `true` or `false` for `approved`.
-Repeat for the other task. Output is `true` only if both approve. Smoke mode checks
-all-approved and all-rejected runs.
+Repeat for the other task. Output is `true` only if both approve.
 
 The form uses primitive boolean fields for v1.3.1 compatibility.
 
-Inspect the result with `lhctl get wfRun <workflow-id>`. Press Ctrl-C in the
-example terminal to drain workers and exit.
-
-## Verify
-
-```sh
-# Compile workflow graphs without connecting to a server:
-cargo run --manifest-path examples/rust/parallel-approval/Cargo.toml -- --check
-# Register, start test runs, provide callbacks/approvals, assert outputs, and exit:
-cargo run --manifest-path examples/rust/parallel-approval/Cargo.toml -- --smoke
-```
-
-Smoke runs create example metadata and workflow runs on the configured server.
+Inspect the result with `lhctl get wfRun <workflow-id>`.

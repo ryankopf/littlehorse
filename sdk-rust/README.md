@@ -44,9 +44,7 @@ For advanced, explicit node-and-edge construction, run
 repository root. This greeting demo was previously named `quickstart`.
 See the [Rust example index](../examples/rust/README.md) for 21 runnable examples,
 including control flow, events, child workflows, human tasks, retries, checkpoints,
-and native structs. From the repository root, `python examples/rust/check.py`
-builds every example and checks workflow graphs offline; add `--smoke` to verify
-their behavior against a running server.
+and native structs.
 
 ## Workflows
 
